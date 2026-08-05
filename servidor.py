@@ -634,7 +634,8 @@ def api_crear_presupuesto(entrada: PresupuestoIn, db: DB = D):
         raise HTTPException(400, "Elegí un cliente válido.")
     items = [
         {"descripcion": i.descripcion, "cantidad": max(1, i.cantidad),
-         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo}
+         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo or "servicio",
+         "codigo": i.codigo or "", "origen": i.origen or "", "proveedor": i.proveedor or ""}
         for i in entrada.items
     ]
     if not items:
@@ -676,7 +677,8 @@ def api_agregar_item_presupuesto(pid: str, item: ItemIn, db: DB = D):
     if not db.presupuesto(pid):
         raise HTTPException(404, "Presupuesto no encontrado.")
     servicios.agregar_item_presupuesto(
-        db, pid, item.descripcion, max(1, item.cantidad), max(0.0, item.precio_unitario), item.tipo
+        db, pid, item.descripcion, max(1, item.cantidad), max(0.0, item.precio_unitario),
+        item.tipo or "servicio", item.codigo or "", item.origen or "", item.proveedor or "",
     )
     return {"items": [_d(r) for r in db.presupuesto_items(pid)], "total": db.total_presupuesto(pid)}
 

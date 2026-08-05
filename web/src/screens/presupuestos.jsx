@@ -198,11 +198,13 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
   const [selector, setSelector] = useState(false);
   const [manual, setManual] = useState({ descripcion: "", cantidad: 1, precio_unitario: "" });
   const [enviando, setEnviando] = useState(false);
+  const [proveedores, setProveedores] = useState([]);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
     api.clientes().then(setClientes).catch((e) => toast(e.message, "error"));
+    api.proveedores().then(setProveedores).catch(() => {});
   }, []);
 
   const elegirCliente = async (cid) => {
@@ -216,17 +218,46 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
     }
   };
 
+  // Al agregar desde la lista de precios: con control de stock es un repuesto;
+  // con stock 0 arranca directo como "a pedir" (proveedor), igual que en órdenes.
   const agregar = (p) => {
-    setItems((v) => [...v, { descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio, tipo: "servicio" }]);
+    const tipo = p.stock >= 0 ? "repuesto" : "servicio";
+    const origen = p.stock === 0 ? "proveedor" : p.stock >= 0 ? "taller" : "";
+    setItems((v) => [
+      ...v,
+      {
+        descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio,
+        tipo, codigo: p.codigo || "", origen,
+        proveedor: origen === "proveedor" ? p.proveedor || proveedores[0]?.nombre || "" : "",
+      },
+    ]);
     setSelector(false);
     toast("Ítem agregado.");
+  };
+
+  const cambiarItem = (i, k, v) => {
+    setItems((arr) =>
+      arr.map((it, j) => {
+        if (j !== i) return it;
+        const next = { ...it, [k]: v };
+        if (k === "tipo" && v === "servicio") next.origen = "";
+        if (k === "origen" && v === "taller") next.proveedor = "";
+        if (k === "origen" && v === "proveedor" && !next.proveedor && proveedores[0]) {
+          next.proveedor = proveedores[0].nombre;
+        }
+        return next;
+      })
+    );
   };
 
   const agregarManual = () => {
     if (!manual.descripcion.trim()) return;
     setItems((v) => [
       ...v,
-      { descripcion: manual.descripcion, cantidad: Math.max(1, parseInt(manual.cantidad, 10) || 1), precio_unitario: parseMoney(manual.precio_unitario) },
+      {
+        descripcion: manual.descripcion, cantidad: Math.max(1, parseInt(manual.cantidad, 10) || 1),
+        precio_unitario: parseMoney(manual.precio_unitario), tipo: "servicio", codigo: "", origen: "", proveedor: "",
+      },
     ]);
     setManual({ descripcion: "", cantidad: 1, precio_unitario: "" });
   };
@@ -319,6 +350,8 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
                 <thead>
                   <tr>
                     <th>Descripción</th>
+                    <th>Tipo</th>
+                    <th>Origen</th>
                     <th className="num">Cant</th>
                     <th className="num">P. unit</th>
                     <th className="num">Subtotal</th>
@@ -329,6 +362,50 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
                   {items.map((it, i) => (
                     <tr key={i}>
                       <td>{it.descripcion}</td>
+                      <td>
+                        <select
+                          style={{ fontSize: 12, padding: "3px 4px", maxWidth: 96 }}
+                          value={it.tipo}
+                          onChange={(e) => cambiarItem(i, "tipo", e.target.value)}
+                          title="Tipo de ítem"
+                        >
+                          <option value="servicio">Servicio</option>
+                          <option value="repuesto">Repuesto</option>
+                          <option value="insumo">Insumo</option>
+                        </select>
+                      </td>
+                      <td>
+                        {it.tipo === "servicio" ? (
+                          <span className="dim">—</span>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <select
+                              style={{ fontSize: 12, padding: "3px 4px", maxWidth: 104 }}
+                              value={it.origen}
+                              onChange={(e) => cambiarItem(i, "origen", e.target.value)}
+                              title="¿De dónde sale el repuesto/insumo?"
+                            >
+                              <option value="taller">En taller</option>
+                              <option value="proveedor">A pedir</option>
+                            </select>
+                            {it.origen === "proveedor" && (
+                              <select
+                                style={{ fontSize: 12, padding: "3px 4px", maxWidth: 130 }}
+                                value={it.proveedor}
+                                onChange={(e) => cambiarItem(i, "proveedor", e.target.value)}
+                                title="Proveedor"
+                              >
+                                {proveedores.length === 0 && <option value="">—</option>}
+                                {proveedores.map((p) => (
+                                  <option key={p.id} value={p.nombre}>
+                                    {p.nombre}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td className="num">{it.cantidad}</td>
                       <td className="num">{dinero(it.precio_unitario)}</td>
                       <td className="num">{dinero(it.cantidad * it.precio_unitario)}</td>
@@ -417,6 +494,7 @@ export function PresupuestoDetalle({ id }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState("");
   const [selector, setSelector] = useState(false);
+  const [proveedores, setProveedores] = useState([]);
 
   const cargar = () =>
     api
@@ -426,6 +504,7 @@ export function PresupuestoDetalle({ id }) {
 
   useEffect(() => {
     cargar();
+    api.proveedores().then(setProveedores).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -444,8 +523,14 @@ export function PresupuestoDetalle({ id }) {
   };
 
   const agregarItem = (item) => {
+    const tipo = item.stock >= 0 ? "repuesto" : "servicio";
+    const origen = item.stock === 0 ? "proveedor" : item.stock >= 0 ? "taller" : "";
     api
-      .agregarItemPresupuesto(id, { descripcion: item.descripcion, cantidad: 1, precio_unitario: item.precio, tipo: "servicio" })
+      .agregarItemPresupuesto(id, {
+        descripcion: item.descripcion, cantidad: 1, precio_unitario: item.precio,
+        tipo, codigo: item.codigo || "", origen,
+        proveedor: origen === "proveedor" ? item.proveedor || proveedores[0]?.nombre || "" : "",
+      })
       .then(() => {
         setSelector(false);
         toast("Ítem agregado.");
@@ -593,6 +678,8 @@ export function PresupuestoDetalle({ id }) {
                 <tr>
                   <th>#</th>
                   <th>Descripción</th>
+                  <th>Tipo</th>
+                  <th>Origen</th>
                   <th className="num">Cant</th>
                   <th className="num">P. unit</th>
                   <th className="num">Subtotal</th>
@@ -604,6 +691,22 @@ export function PresupuestoDetalle({ id }) {
                   <tr key={i}>
                     <td className="dim mono">{i + 1}</td>
                     <td>{it.descripcion}</td>
+                    <td>
+                      {it.tipo === "servicio" || !it.tipo ? (
+                        <span className="dim">Servicio</span>
+                      ) : (
+                        <Badge texto={it.tipo === "repuesto" ? "Repuesto" : "Insumo"} clase={it.tipo === "repuesto" ? "ambar" : "cielo"} />
+                      )}
+                    </td>
+                    <td>
+                      {it.origen === "taller" ? (
+                        <Badge texto="En taller" clase="verde" />
+                      ) : it.origen === "proveedor" ? (
+                        <span className="badge b-naranja">{it.proveedor ? `A pedir · ${it.proveedor}` : "A pedir"}</span>
+                      ) : (
+                        <span className="dim">—</span>
+                      )}
+                    </td>
                     <td className="num">{it.cantidad}</td>
                     <td className="num">{dinero(it.precio_unitario)}</td>
                     <td className="num">{dinero(it.cantidad * it.precio_unitario)}</td>

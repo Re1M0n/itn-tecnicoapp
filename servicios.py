@@ -243,13 +243,19 @@ def total_presupuesto(db: DB, pid: str) -> float:
     return db.total_presupuesto(pid)
 
 
-def agregar_item_presupuesto(db: DB, pid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str) -> None:
+def agregar_item_presupuesto(
+    db: DB, pid: str, descripcion: str, cantidad: int, precio_unitario: float,
+    tipo: str = "servicio", codigo: str = "", origen: str = "", proveedor: str = "",
+) -> None:
     items = [dict(i) for i in db.presupuesto_items(pid)]
     items.append({
         "descripcion": descripcion,
         "cantidad": cantidad,
         "precio_unitario": precio_unitario,
         "tipo": tipo,
+        "codigo": codigo,
+        "origen": origen,
+        "proveedor": proveedor,
     })
     db.guardar_items_presupuesto(pid, items)
 
@@ -297,8 +303,10 @@ def convertir_presupuesto_en_orden(db: DB, pid: str) -> str | None:
         return p["orden_id"]  # ya convertido antes
     items = [
         {"descripcion": i["descripcion"], "cantidad": i["cantidad"],
-         "precio_unitario": i["precio_unitario"], "tipo": i["tipo"]}
-        for i in db.presupuesto_items(pid)
+         "precio_unitario": i["precio_unitario"], "tipo": i.get("tipo", "servicio") or "servicio",
+         "codigo": i.get("codigo", "") or "", "origen": i.get("origen", "") or "",
+         "proveedor": i.get("proveedor", "") or ""}
+        for i in (dict(x) for x in db.presupuesto_items(pid))
     ]
     if not items:
         return None  # no se convierte un presupuesto vacío
@@ -330,7 +338,7 @@ def _lineas_presupuesto(db: DB, pid: str) -> list:
 
     p = db.presupuesto(pid)
     c = db.cliente(p["cliente_id"])
-    items = db.presupuesto_items(pid)
+    items = [dict(i) for i in db.presupuesto_items(pid)]
     total = db.total_presupuesto(pid)
     equipo = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
     neg = config_mod.negocio(db)
@@ -348,8 +356,9 @@ def _lineas_presupuesto(db: DB, pid: str) -> list:
     lineas.append(f"   Modalidad: {p['modalidad']}    Estado: {p['estado']}")
     lineas.append("")
     for i, it in enumerate(items, 1):
+        pedir = "  → pedir" if it.get("origen") == "proveedor" else ""
         lineas.append(
-            f"   {i:>2}. {it['descripcion'][:44]:<44} x{it['cantidad']}  ${it['precio_unitario']:.2f}"
+            f"   {i:>2}. {it['descripcion'][:44]:<44} x{it['cantidad']}  ${it['precio_unitario']:.2f}{pedir}"
         )
     lineas.append("")
     lineas.append(f"   {'TOTAL DEL PRESUPUESTO':<22}${total:.2f}")
@@ -370,8 +379,10 @@ def presupuesto_html(db: DB, pid: str) -> str:
     equipo = _esc_html(db.descripcion_equipo(p["equipo_id"])) if p["equipo_id"] else ""
     neg = config_mod.negocio(db)
     filas = "".join(
-        f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}</td><td>{it['cantidad']}</td>"
-        f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
+        f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}"
+        f"{' <em style=\"color:#c0392b\">→ pedir</em>' if it['origen'] == 'proveedor' else ''}</td>"
+        f"<td>{it['cantidad']}</td><td>${it['precio_unitario']:.2f}</td>"
+        f"<td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
     return f"""<!DOCTYPE html>

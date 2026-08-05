@@ -139,7 +139,10 @@ CREATE TABLE IF NOT EXISTS presupuesto_items (
     descripcion TEXT NOT NULL,
     cantidad INTEGER DEFAULT 1,
     precio_unitario REAL DEFAULT 0,
-    tipo TEXT DEFAULT 'servicio'
+    tipo TEXT DEFAULT 'servicio',
+    codigo TEXT DEFAULT '',
+    origen TEXT DEFAULT '',
+    proveedor TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS precios (
@@ -328,6 +331,34 @@ class DB:
                 "ALTER TABLE orden_items ADD COLUMN IF NOT EXISTS proveedor TEXT DEFAULT ''"
                 if self.motor == "postgres" else
                 "ALTER TABLE orden_items ADD COLUMN proveedor TEXT DEFAULT ''"
+            )
+        # Ítems de presupuesto: mismos campos extra que las órdenes.
+        if self.motor == "sqlite":
+            cols_pi = {r["name"] for r in self.conn.execute("PRAGMA table_info(presupuesto_items)")}
+        else:
+            cols_pi = {
+                r["column_name"]
+                for r in self.q(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'presupuesto_items'"
+                )
+            }
+        if "codigo" not in cols_pi:
+            self.conn.execute(
+                "ALTER TABLE presupuesto_items ADD COLUMN IF NOT EXISTS codigo TEXT DEFAULT ''"
+                if self.motor == "postgres" else
+                "ALTER TABLE presupuesto_items ADD COLUMN codigo TEXT DEFAULT ''"
+            )
+        if "origen" not in cols_pi:
+            self.conn.execute(
+                "ALTER TABLE presupuesto_items ADD COLUMN IF NOT EXISTS origen TEXT DEFAULT ''"
+                if self.motor == "postgres" else
+                "ALTER TABLE presupuesto_items ADD COLUMN origen TEXT DEFAULT ''"
+            )
+        if "proveedor" not in cols_pi:
+            self.conn.execute(
+                "ALTER TABLE presupuesto_items ADD COLUMN IF NOT EXISTS proveedor TEXT DEFAULT ''"
+                if self.motor == "postgres" else
+                "ALTER TABLE presupuesto_items ADD COLUMN proveedor TEXT DEFAULT ''"
             )
         # Lista de proveedores: la primera vez se crea con Mercadolibre.
         if not self.config_get("seed_proveedores"):
@@ -626,11 +657,13 @@ class DB:
             f"DELETE FROM presupuesto_items WHERE presupuesto_id = {self._ph}", (pid,)
         )
         for it in items:
-            ph = ", ".join([self._ph] * 5)
+            ph = ", ".join([self._ph] * 8)
             self.conn.execute(
-                f"INSERT INTO presupuesto_items (presupuesto_id, descripcion, cantidad, precio_unitario, tipo) "
+                f"INSERT INTO presupuesto_items (presupuesto_id, descripcion, cantidad, precio_unitario, tipo, codigo, origen, proveedor) "
                 f"VALUES ({ph})",
-                (pid, it["descripcion"], it["cantidad"], it["precio_unitario"], it["tipo"]),
+                (pid, it["descripcion"], it["cantidad"], it["precio_unitario"],
+                 it.get("tipo", "servicio") or "servicio", it.get("codigo", "") or "",
+                 it.get("origen", "") or "", it.get("proveedor", "") or ""),
             )
         self.conn.commit()
         self.dirty = True
