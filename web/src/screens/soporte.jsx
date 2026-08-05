@@ -401,9 +401,15 @@ export function Retiros() {
                         </button>
                       )}
                       {(r.estado === "Pendiente" || r.estado === "En camino") && (
-                        <a className="btn btn-mini" href={urlTicketRetiro(r.id)} target="_blank" rel="noreferrer" title="Imprimir ticket desde el lugar">
-                          <Printer size={14} />
-                        </a>
+                        <>
+                          <a className="btn btn-mini" href={urlTicketRetiro(r.id)} target="_blank" rel="noreferrer" title="Imprimir ticket 80 mm (térmica de escritorio)">
+                            <Printer size={14} />
+                          </a>
+                          <a className="btn btn-mini" href={urlTicketRetiro(r.id, 58)} target="_blank" rel="noreferrer" title="Imprimir ticket 58 mm (posnet / mini impresora)">
+                            <Printer size={14} />
+                            <span style={{ fontSize: 10, fontWeight: 700, marginLeft: 2 }}>58</span>
+                          </a>
+                        </>
                       )}
                       <button className="btn btn-enlace peligro" onClick={() => borrar(r)}>
                         <Trash size={14} />

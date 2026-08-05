@@ -656,8 +656,11 @@ export function OrdenDetalle({ id }) {
                 <WhatsappLogo size={16} /> Avisar por WhatsApp
               </button>
             )}
-            <a className="btn" href={urlTicketOrden(id)} target="_blank" rel="noreferrer">
+            <a className="btn" href={urlTicketOrden(id)} target="_blank" rel="noreferrer" title="Impresora térmica de escritorio (80 mm)">
               <Printer size={16} /> Ticket 80 mm
+            </a>
+            <a className="btn" href={urlTicketOrden(id, 58)} target="_blank" rel="noreferrer" title="Posnet o mini impresora portátil (58 mm)">
+              <Printer size={16} /> Ticket 58 mm
             </a>
             <a className="btn" href={urlRecibo(id)} target="_blank" rel="noreferrer">
               <FileText size={16} /> Recibo A4

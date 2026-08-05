@@ -601,10 +601,13 @@ def api_recibo(oid: str, db: DB = D):
 
 
 @app.get("/api/ordenes/{oid}/ticket", response_class=HTMLResponse)
-def api_ticket_termico(oid: str, db: DB = D):
+def api_ticket_termico(oid: str, ancho: str = "80", db: DB = D):
+    """Ticket térmico de la orden. `?ancho=58` para mini impresoras."""
+    if ancho not in ("80", "58"):
+        raise HTTPException(400, "Ancho no soportado: usá 80 o 58.")
     if not db.orden(oid):
         raise HTTPException(404, "Orden no encontrada.")
-    return _ticket_orden_html(db, oid)
+    return _ticket_orden_html(db, oid, ancho)
 
 
 # ----------------------------------------------------------- presupuestos ----
@@ -801,10 +804,13 @@ def api_borrar_retiro(rid: str, db: DB = D):
 
 
 @app.get("/api/retiros/{rid}/ticket", response_class=HTMLResponse)
-def api_ticket_retiro(rid: str, db: DB = D):
+def api_ticket_retiro(rid: str, ancho: str = "80", db: DB = D):
+    """Ticket térmico de retiro/entrega. `?ancho=58` para mini impresoras."""
+    if ancho not in ("80", "58"):
+        raise HTTPException(400, "Ancho no soportado: usá 80 o 58.")
     if not db.retiro(rid):
         raise HTTPException(404, "Retiro no encontrado.")
-    return _ticket_retiro_html(db, rid)
+    return _ticket_retiro_html(db, rid, ancho)
 
 
 # --------------------------------------------------------------- precios ----
@@ -1116,15 +1122,22 @@ def _esc(t) -> str:
     return html.escape(str(t), quote=True)
 
 
-def _ticket_orden_html(db: DB, oid: str) -> str:
+def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
     total = db.total_orden(oid)
     equipo = _esc(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
     neg = config_mod.negocio(db)
+    # Ancho del papel: 80 mm (térmicas de escritorio) o 58 mm (posnet y
+    # mini impresoras portátiles). En 58 mm todo va más compacto y las
+    # descripciones se recortan antes.
+    if ancho == "58":
+        mm, w, fs, tfs, sfs, recorte = "58", "50mm", "9px", "11px", "11px", 18
+    else:
+        mm, w, fs, tfs, sfs, recorte = "80", "72mm", "10.5px", "13px", "13px", 26
     filas = "".join(
-        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:26])}</td><td>{it['cantidad']}x</td>"
+        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:recorte])}</td><td>{it['cantidad']}x</td>"
         f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
@@ -1132,14 +1145,14 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · {_esc(neg['nombre'])}</title>
 <style>
-  @page {{ size: 80mm auto; margin: 0; }}
+  @page {{ size: {mm}mm auto; margin: 0; }}
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-  body {{ width: 72mm; margin: 0 auto; padding: 4mm 2mm;
-         font-family: 'Consolas','Courier New',monospace; font-size: 10.5px;
+  body {{ width: {w}; margin: 0 auto; padding: 4mm 2mm;
+         font-family: 'Consolas','Courier New',monospace; font-size: {fs};
          color: #000; background: #fff; }}
   .c {{ text-align: center; }}
   .t {{
-      text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 2px;
+      text-align: center; font-size: {tfs}; font-weight: bold; letter-spacing: 2px;
       border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
   }}
   .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
@@ -1147,7 +1160,7 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
   td {{ padding: 1px 0; vertical-align: top; }}
   .r {{ text-align: right; white-space: nowrap; }}
   .tot {{ font-weight: bold; }}
-  .saldo {{ font-weight: bold; font-size: 13px; }}
+  .saldo {{ font-weight: bold; font-size: {sfs}; }}
   .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
          font-family: inherit; font-size: 13px; font-weight: bold;
          border: 2px solid #000; background: #000; color: #fff; }}
@@ -1180,29 +1193,33 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
 </body></html>"""
 
 
-def _ticket_retiro_html(db: DB, rid: str) -> str:
+def _ticket_retiro_html(db: DB, rid: str, ancho: str = "80") -> str:
     r = db.retiro(rid)
     c = db.cliente(r["cliente_id"])
     cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
     dir_txt = _esc(r["direccion"] or "—")
     detalle = _esc(r["descripcion"])
     neg = config_mod.negocio(db)
+    if ancho == "58":
+        mm, w, fs, tfs, big = "58", "50mm", "9px", "13px", "12px"
+    else:
+        mm, w, fs, tfs, big = "80", "72mm", "11px", "16px", "14px"
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>{r['tipo']} {rid} · {_esc(neg['nombre'])}</title>
 <style>
-  @page {{ size: 80mm auto; margin: 0; }}
+  @page {{ size: {mm}mm auto; margin: 0; }}
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-  body {{ width: 72mm; margin: 0 auto; padding: 4mm 2mm;
-         font-family: 'Consolas','Courier New',monospace; font-size: 11px;
+  body {{ width: {w}; margin: 0 auto; padding: 4mm 2mm;
+         font-family: 'Consolas','Courier New',monospace; font-size: {fs};
          color: #000; background: #fff; }}
   .c {{ text-align: center; }}
   .t {{
       text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 2px;
       border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
   }}
-  .tipo {{ text-align: center; font-size: 16px; font-weight: bold; margin: 4px 0; }}
+  .tipo {{ text-align: center; font-size: {tfs}; font-weight: bold; margin: 4px 0; }}
   .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
-  .big {{ font-size: 14px; font-weight: bold; }}
+  .big {{ font-size: {big}; font-weight: bold; }}
   .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
          font-family: inherit; font-size: 13px; font-weight: bold;
          border: 2px solid #000; background: #000; color: #fff; }}

@@ -222,10 +222,11 @@ Gratis y sin abrir puertos en el router. En la máquina donde corre la app:
 
 ### Impresión de tickets (impresora térmica)
 
-Desde una **orden**: botón **Ticket 80 mm** → se abre el ticket (ancho 80 mm,
-blanco y negro) → botón Imprimir (o Ctrl+P) apuntando a la térmica.
-Desde **Retiros y entregas**: botón de impresora por movimiento — ideal para
-imprimir el ticket en el lugar del retiro/domicilio.
+Desde una **orden**: botones **Ticket 80 mm** (térmicas de escritorio) y
+**Ticket 58 mm** (posnet y mini impresoras portátiles) → se abre el ticket en
+blanco y negro a ese ancho → botón Imprimir (o Ctrl+P) apuntando a la térmica.
+Desde **Retiros y entregas**: botón de impresora por movimiento (80 y 58 mm)
+— ideal para imprimir el ticket en el lugar del retiro/domicilio.
 También hay **Recibo A4** para entregar al cliente cuando retira el equipo.
 
 ### Desarrollo del frontend

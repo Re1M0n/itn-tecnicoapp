@@ -165,10 +165,11 @@ export function urlLogo() {
 // Archivo de la knowledge base (requiere sesión): se abre en pestaña nueva.
 export const urlKb = (ruta) => urlConToken(`/api/knowledge/archivo?ruta=${encodeURIComponent(ruta)}`);
 
-export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);
+// ancho: 80 (térmicas de escritorio) o 58 (posnet / mini impresoras).
+export const urlTicketOrden = (id, ancho = 80) => urlConToken(`/api/ordenes/${id}/ticket?ancho=${ancho}`);
 export const urlPresupuesto = (id) => urlConToken(`/api/presupuestos/${id}/imprimir`);
 export const urlRecibo = (id) => urlConToken(`/api/ordenes/${id}/recibo`);
-export const urlTicketRetiro = (id) => urlConToken(`/api/retiros/${id}/ticket`);
+export const urlTicketRetiro = (id, ancho = 80) => urlConToken(`/api/retiros/${id}/ticket?ancho=${ancho}`);
 export const urlPlantilla = () => urlConToken(`/api/precios/plantilla?v=${Date.now()}`);
 
 // ------------------------------------------------------------ utilidades ----
