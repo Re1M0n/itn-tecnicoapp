@@ -3,7 +3,7 @@ import { api, urlKb } from "../api.js";
 import { Cargando, Campo, Modal, Pagina, Panel, Vacio, toast } from "../components.jsx";
 import {
   FolderSimple, FolderPlus, Upload, Download, Trash, PencilSimple,
-  FileText, Image as ImageIcon, File, ArrowUp,
+  FileText, Image as ImageIcon, File, ArrowUp, UserCircle,
 } from "@phosphor-icons/react";
 
 const TEXTO = new Set(["txt", "md", "csv", "log", "json", "ini", "conf", "cfg", "html", "htm", "xml", "yml", "yaml", "sql", "ps1", "bat", "sh"]);
@@ -101,6 +101,10 @@ export function Knowledge() {
 
   const borrar = async (item) => {
     const tipo = item.tipo === "carpeta" ? "carpeta y todo su contenido" : "archivo";
+    if (item.cliente_id) {
+      toast("Esa carpeta pertenece a un cliente: se borra al eliminar el cliente.", "error");
+      return;
+    }
     if (!confirm(`¿Borrar la ${tipo} «${item.nombre}»?`)) return;
     try {
       await api.kbBorrar(item.ruta);
@@ -220,14 +224,27 @@ export function Knowledge() {
                   <span className="kb-nombre" title="Doble clic para entrar">
                     {c.nombre}
                   </span>
-                  <span className="kb-detalle dim">carpeta</span>
+                  <span className="kb-detalle dim">
+                    {c.cliente_id ? (
+                      <span title={`Carpeta automática del cliente ${c.cliente_id}`}>
+                        <UserCircle size={13} style={{ verticalAlign: -2, color: "var(--cielo)" }} />{" "}
+                        Cliente {c.cliente_id}
+                      </span>
+                    ) : (
+                      "carpeta"
+                    )}
+                  </span>
                   <span className="kb-acciones">
-                    <button className="btn btn-mini" onClick={() => setRenombrar(c)} title="Renombrar">
-                      <PencilSimple size={13} />
-                    </button>
-                    <button className="btn btn-mini peligro" onClick={() => borrar(c)} title="Borrar">
-                      <Trash size={13} />
-                    </button>
+                    {!c.cliente_id && (
+                      <>
+                        <button className="btn btn-mini" onClick={() => setRenombrar(c)} title="Renombrar">
+                          <PencilSimple size={13} />
+                        </button>
+                        <button className="btn btn-mini peligro" onClick={() => borrar(c)} title="Borrar">
+                          <Trash size={13} />
+                        </button>
+                      </>
+                    )}
                   </span>
                 </div>
               ))}

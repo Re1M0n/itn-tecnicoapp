@@ -32,6 +32,12 @@ python main.py --check    # autocontrol del sistema
 > **Knowledge base** en `data/knowledge/`). Cada taller tiene los suyos: la
 > app no usa ningún servidor externo.
 >
+> **Knowledge base y clientes:** cada cliente de la base tiene su propia
+> carpeta `C-0001 — Nombre` en la raíz de la Knowledge base, creada sola.
+> Si renombrás un cliente, su carpeta se renombra; si lo borrás, se borra.
+> Las carpetas de cliente no se renombran ni se borran a mano desde la web
+> (su nombre lo maneja el registro del cliente).
+>
 > ¿Linux o Mac? En vez del `.bat`, corré `python3 main.py` en una terminal.
 
 ### Primera configuración (login + tu negocio)

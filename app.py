@@ -11,6 +11,7 @@ import json
 import webbrowser
 from pathlib import Path
 
+import kb
 import precios as precios_mod
 import reportes
 import seed
@@ -241,6 +242,11 @@ class App:
         for e in self.db.equipos_de(cid):
             self.db.borrar("equipos", "id", e["id"])
         self.db.borrar("clientes", "id", cid)
+        # Se va también su carpeta de la Knowledge base (data/knowledge/).
+        try:
+            kb.borrar_carpeta_cliente(self.db, cid)
+        except Exception:
+            pass
         ok("Cliente eliminado.")
         pausa()
 
@@ -263,13 +269,28 @@ class App:
                 "nombre": nombre, "tipo": t, "telefono": telefono,
                 "email": email, "direccion": direccion, "notas": notas,
             })
+            # Si cambió el nombre, la carpeta de la Knowledge base se renombra.
+            try:
+                _, estado = kb.carpeta_cliente(self.db, c["id"])
+                if estado == "error":
+                    print(paint("  ⚠ No se pudo actualizar la carpeta del cliente en la Knowledge base.", "b_yellow"))
+            except Exception:
+                print(paint("  ⚠ No se pudo actualizar la carpeta del cliente en la Knowledge base.", "b_yellow"))
             ok("Cliente actualizado.")
         else:
+            nid = self.db.proximo_id("clientes", "C")
             self.db.insertar("clientes", {
-                "id": self.db.proximo_id("clientes", "C"), "nombre": nombre,
+                "id": nid, "nombre": nombre,
                 "tipo": t, "telefono": telefono, "email": email,
                 "direccion": direccion, "notas": notas, "creado": ahora(),
             })
+            # Cada cliente tiene su carpeta en la Knowledge base.
+            try:
+                _, estado = kb.carpeta_cliente(self.db, nid)
+                if estado == "error":
+                    print(paint("  ⚠ No se pudo crear la carpeta del cliente en la Knowledge base.", "b_yellow"))
+            except Exception:
+                print(paint("  ⚠ No se pudo crear la carpeta del cliente en la Knowledge base.", "b_yellow"))
             ok("Cliente cargado.")
         pausa()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 
+import kb
 import precios
 from database import DB
 from model import ahora, hoy_iso
@@ -11,6 +12,8 @@ from model import ahora, hoy_iso
 
 def crear_demo(db: DB) -> None:
     """Carga un taller ficticio: clientes, equipos, precios, órdenes, tickets y retiros."""
+    # Cada cliente demo tiene su carpeta en la Knowledge base.
+    kb.sincronizar_carpetas_cliente(db)
 
     # ------------------------------------------------------------ clientes --
     c = []

@@ -24,10 +24,11 @@ import secrets
 import tempfile
 import time
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import config as config_mod
+import kb
 import precios
 import servicios
 from database import CARPETA_DATOS, RUTA_DB, DB
@@ -391,6 +392,13 @@ def api_crear_cliente(entrada: ClienteIn, db: DB = D):
         "email": entrada.email.strip(), "direccion": entrada.direccion.strip(),
         "tipo": entrada.tipo or "Particular", "notas": entrada.notas, "creado": ahora(),
     })
+    # Cada cliente tiene su carpeta en la Knowledge base (data/knowledge/).
+    try:
+        _, estado = kb.carpeta_cliente(db, cid)
+        if estado == "error":
+            print(f"[kb] aviso: no se pudo crear la carpeta de {cid}", flush=True)
+    except Exception as e:
+        print(f"[kb] aviso: carpeta de {cid}: {e}", flush=True)
     return _d(db.cliente(cid))
 
 
@@ -417,6 +425,13 @@ def api_editar_cliente(cid: str, entrada: ClienteIn, db: DB = D):
         "email": entrada.email.strip(), "direccion": entrada.direccion.strip(),
         "tipo": entrada.tipo or "Particular", "notas": entrada.notas,
     })
+    # Si cambió el nombre, la carpeta de la Knowledge base se renombra sola.
+    try:
+        _, estado = kb.carpeta_cliente(db, cid)
+        if estado == "error":
+            print(f"[kb] aviso: no se pudo renombrar la carpeta de {cid}", flush=True)
+    except Exception as e:
+        print(f"[kb] aviso: carpeta de {cid}: {e}", flush=True)
     return _d(db.cliente(cid))
 
 
@@ -431,6 +446,11 @@ def api_borrar_cliente(cid: str, db: DB = D):
     for r in db.retiros_de(cid):
         db.borrar("retiros", "id", r["id"])
     db.borrar("clientes", "id", cid)
+    # Se va también su carpeta de la Knowledge base.
+    try:
+        kb.borrar_carpeta_cliente(db, cid)
+    except Exception:
+        pass
     return {"ok": True}
 
 
@@ -944,52 +964,32 @@ def api_restaurar(body: dict):
 
 
 # --------------------------------------------------- knowledge base ----
-CARPETA_KB = CARPETA_DATOS / "knowledge"
-_KB_MAX_ARCHIVO = 50 * 1024 * 1024  # 50 MB por archivo
+# Rutas, listado y carpetas de cliente viven en kb.py (compartido con la CLI).
 
 
-def _kb_ruta(ruta: str = "") -> Path:
-    """Resuelve una ruta relativa dentro de data/knowledge, sin escapes (..)."""
-    limpia = (ruta or "").replace("\\", "/").strip("/")
-    partes = [p for p in limpia.split("/") if p and p not in (".", "..")]
-    base = CARPETA_KB.resolve()
-    cand = (base.joinpath(*partes)).resolve() if partes else base
-    if not cand.is_relative_to(base):
-        raise HTTPException(400, "Ruta no válida.")
-    return cand
-
-
-def _kb_listar(ruta: str) -> dict:
-    d = _kb_ruta(ruta)
-    if not d.exists():
-        # La raíz se crea sola en la primera visita; una subcarpeta
-        # inexistente es un 404 real.
-        if not ruta:
-            d.mkdir(parents=True, exist_ok=True)
-        else:
-            raise HTTPException(404, "Carpeta no encontrada.")
-    if not d.is_dir():
-        raise HTTPException(400, "No es una carpeta.")
-    carpetas, archivos = [], []
-    for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
-        if p.name.startswith("."):
-            continue
-        rel = p.relative_to(CARPETA_KB).as_posix()
-        st = p.stat()
-        if p.is_dir():
-            carpetas.append({"nombre": p.name, "ruta": rel, "tipo": "carpeta"})
-        else:
-            archivos.append({
-                "nombre": p.name, "ruta": rel, "tipo": "archivo",
-                "ext": p.suffix.lower().lstrip("."), "kb": st.st_size // 1024,
-                "modificado": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
-            })
-    return {"ruta": (ruta or "").strip("/"), "carpetas": carpetas, "archivos": archivos}
+def _kb_enriquecer(listado: dict, db: DB) -> dict:
+    """Agrega el nombre del cliente a las carpetas vinculadas, si aún existe."""
+    por_id = {c["id"]: c["nombre"] for c in db.clientes_buscar()}
+    for c in listado["carpetas"]:
+        cid = c.get("cliente_id")
+        c["cliente_nombre"] = por_id.get(cid, "") if cid else ""
+    return listado
 
 
 @app.get("/api/knowledge")
 def api_kb_listar(ruta: str = "", db: DB = D):
-    return _kb_listar(ruta)
+    # Backfill: cualquier cliente que ya existía (antes de esta función)
+    # recibe su carpeta la primera vez que se abre la Knowledge base.
+    try:
+        _, errores = kb.sincronizar_carpetas_cliente(db)
+        if errores:
+            print(f"[kb] aviso backfill: {'; '.join(errores)}", flush=True)
+        listado = kb.listar(ruta)
+    except FileNotFoundError:
+        raise HTTPException(404, "Carpeta no encontrada.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _kb_enriquecer(listado, db)
 
 
 @app.post("/api/knowledge/carpeta")
@@ -998,16 +998,29 @@ def api_kb_carpeta(body: dict, db: DB = D):
     ruta = (body or {}).get("ruta", "") or ""
     if not nombre or "/" in nombre or "\\" in nombre or nombre in (".", ".."):
         raise HTTPException(400, "Nombre de carpeta inválido.")
-    destino = _kb_ruta(ruta) / nombre
-    if destino.exists():
+    # La raíz debe existir; las carpetas de cliente se crean solas al
+    # cargar un cliente, no a mano (para no pisar una carpeta vinculada).
+    try:
+        destino = kb.ruta_kb(ruta)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not destino.is_dir():
+        if not ruta:
+            destino.mkdir(parents=True, exist_ok=True)
+        else:
+            raise HTTPException(400, "Carpeta destino no válida.")
+    if (destino / nombre).exists():
         raise HTTPException(400, "Ya existe una carpeta con ese nombre.")
-    destino.mkdir(parents=True, exist_ok=True)
-    return _kb_listar(ruta)
+    (destino / nombre).mkdir(parents=True, exist_ok=True)
+    return _kb_enriquecer(kb.listar(ruta), db)
 
 
 @app.post("/api/knowledge/archivo")
 def api_kb_archivo(ruta: str = "", archivos: list[UploadFile] = File(...), db: DB = D):
-    destino = _kb_ruta(ruta)
+    try:
+        destino = kb.ruta_kb(ruta)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     # La raíz se crea sola en la primera subida (igual que en el listado);
     # una subcarpeta inexistente es un error real.
     if not destino.exists():
@@ -1034,7 +1047,7 @@ def api_kb_archivo(ruta: str = "", archivos: list[UploadFile] = File(...), db: D
         if not datos:
             rechazados.append(f"{nombre} (vacío)")
             continue
-        if len(datos) > _KB_MAX_ARCHIVO:
+        if len(datos) > kb.KB_MAX_ARCHIVO:
             rechazados.append(f"{nombre} (supera los 50 MB)")
             continue
         (destino / nombre).write_bytes(datos)
@@ -1043,12 +1056,15 @@ def api_kb_archivo(ruta: str = "", archivos: list[UploadFile] = File(...), db: D
         return {"subidos": subidos, "rechazados": rechazados}
     if not subidos:
         raise HTTPException(400, "No se subió ningún archivo.")
-    return _kb_listar(ruta)
+    return _kb_enriquecer(kb.listar(ruta), db)
 
 
 @app.get("/api/knowledge/archivo")
 def api_kb_ver(ruta: str = "", db: DB = D):
-    archivo = _kb_ruta(ruta)
+    try:
+        archivo = kb.ruta_kb(ruta)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not archivo.is_file():
         raise HTTPException(404, "Archivo no encontrado.")
     return FileResponse(archivo, filename=archivo.name)
@@ -1056,33 +1072,42 @@ def api_kb_ver(ruta: str = "", db: DB = D):
 
 @app.post("/api/knowledge/renombrar")
 def api_kb_renombrar(body: dict, db: DB = D):
-    origen = _kb_ruta((body or {}).get("ruta", ""))
+    try:
+        origen = kb.ruta_kb((body or {}).get("ruta", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     nuevo = (body or {}).get("nuevo_nombre", "").strip()
     if not origen.exists():
         raise HTTPException(404, "No encontrado.")
     if not nuevo or "/" in nuevo or "\\" in nuevo or nuevo in (".", ".."):
         raise HTTPException(400, "Nombre inválido.")
+    # Las carpetas de cliente se renombran solas cuando se edita el cliente.
+    if origen.is_dir() and origen.joinpath(kb._MARCADOR).is_file():
+        raise HTTPException(400, "Esta carpeta pertenece a un cliente; su nombre se actualiza al editar el cliente.")
     destino = origen.parent / nuevo
     if destino.exists():
         raise HTTPException(400, "Ya existe algo con ese nombre.")
     origen.rename(destino)
-    return _kb_listar(str(origen.parent.relative_to(CARPETA_KB)))
+    return _kb_enriquecer(kb.listar(str(origen.parent.relative_to(kb.CARPETA_KB))), db)
 
 
 @app.delete("/api/knowledge")
 def api_kb_borrar(ruta: str = "", db: DB = D):
-    p = _kb_ruta(ruta)
+    try:
+        p = kb.ruta_kb(ruta)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not p.exists():
         raise HTTPException(404, "No encontrado.")
-    if p == CARPETA_KB.resolve():
+    if p == kb.CARPETA_KB.resolve():
         raise HTTPException(400, "No se puede borrar la raíz.")
+    if p.is_dir() and p.joinpath(kb._MARCADOR).is_file():
+        raise HTTPException(400, "Esta carpeta pertenece a un cliente; se borra al eliminar el cliente.")
     if p.is_dir():
-        import shutil
-
         shutil.rmtree(p)
     else:
         p.unlink()
-    return _kb_listar(str(p.parent.relative_to(CARPETA_KB)))
+    return _kb_enriquecer(kb.listar(str(p.parent.relative_to(kb.CARPETA_KB))), db)
 
 
 # ------------------------------------------------------- tickets térmicos ----
