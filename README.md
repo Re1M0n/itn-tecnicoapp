@@ -78,7 +78,8 @@ formato argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 ## Contribuir
 
 ¿Encontraste un bug o querés una función? Abrí un *issue* en GitHub.
-La app es FOSS bajo licencia **MIT**: usala, modificala y compartila.
+La app es FOSS bajo licencia **GPL-3.0**: usala, modificala y compartila,
+pero las versiones modificadas tienen que seguir siendo de código abierto.
 
 ---
 
