@@ -61,6 +61,20 @@ export function Precios() {
     }
   };
 
+  const ajustarStock = async (p, stock) => {
+    try {
+      await api.stockPrecio(p.id, stock);
+      toast(
+        stock < 0
+          ? `«${p.descripcion.slice(0, 30)}» sin control de stock.`
+          : `Stock de «${p.descripcion.slice(0, 30)}» → ${stock}.`
+      );
+      cargar(q, cat);
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
   const aplicarPorcentaje = async () => {
     const pct = parseFloat(pctForm.pct);
     if (Number.isNaN(pct)) return toast("Ingresá un porcentaje válido.", "error");
@@ -87,11 +101,11 @@ export function Precios() {
             <a
               className="btn"
               href={urlPlantilla()}
-              download="plantilla_precios.csv"
-              onClick={() => toast("Plantilla generada con la lista actual.")}
-              title="CSV abrible con Excel: agregá filas y volvé a importar"
+              download="plantilla_precios.xlsx"
+              onClick={() => toast("Plantilla Excel generada con la lista actual.")}
+              title="Excel con celda de ajuste global % (IPC): escribí el porcentaje en B1, guardá y volvé a importar"
             >
-              <Download size={16} /> Plantilla (Excel/CSV)
+              <Download size={16} /> Plantilla Excel
             </a>
             <button className="btn" onClick={() => setImportar(true)}>
               <Upload size={16} /> Importar
@@ -120,8 +134,11 @@ export function Precios() {
       </div>
 
       <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-cab">
+          <strong>Ajuste global por porcentaje</strong>
+        </div>
         <div className="panel-cuerpo" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <Campo etiqueta="Aplicar aumento a">
+          <Campo etiqueta="Aplicar a">
             <select value={pctForm.cat} onChange={(e) => setPctForm({ ...pctForm, cat: e.target.value })}>
               <option value="">Toda la lista</option>
               {cats.map((c) => (
@@ -140,9 +157,12 @@ export function Precios() {
               placeholder="10"
             />
           </Campo>
-          <button className="btn" onClick={aplicarPorcentaje}>
-            <Percent size={16} /> Aplicar
+          <button className="btn btn-primario" onClick={aplicarPorcentaje}>
+            <Percent size={16} /> Aplicar {pctForm.pct ? `${pctForm.pct}%` : ""}
           </button>
+          <span className="dim" style={{ fontSize: 12 }}>
+            Usá negativo para bajar (ej: -5). En la plantilla Excel podés poner el IPC en la celda B1.
+          </span>
         </div>
       </section>
 
@@ -152,7 +172,7 @@ export function Precios() {
         <Vacio
           icono={<Tag size={30} />}
           titulo="Lista de precios vacía"
-          detalle="Generá la plantilla, completala en Excel y volvé a importarla."
+          detalle="Agregá el primer ítem desde esta pantalla (botón Nuevo)."
           accion={
             <a className="btn btn-primario" href={urlPlantilla()} download>
               <Download size={16} /> Descargar plantilla
@@ -168,7 +188,7 @@ export function Precios() {
                   <th>Código</th>
                   <th>Descripción</th>
                   <th>Categoría</th>
-                  <th>Unidad</th>
+                  <th className="num">Stock</th>
                   <th className="num">Precio</th>
                   <th></th>
                 </tr>
@@ -181,7 +201,9 @@ export function Precios() {
                     <td>
                       <span className="dim">{p.categoria}</span>
                     </td>
-                    <td className="dim">{p.unidad}</td>
+                    <td className="num">
+                      <StockEditable p={p} onGuardar={(v) => ajustarStock(p, v)} />
+                    </td>
                     <td className="num">
                       <PrecioEditable p={p} onGuardar={(v) => editarPrecio(p, v)} />
                     </td>
@@ -231,33 +253,51 @@ export function Precios() {
   );
 }
 
-function PrecioEditable({ p, onGuardar }) {
+function StockBadge({ p }) {
+  // -1 = sin control de inventario; 0 = agotado; >0 = disponible
+  if (p.stock < 0) return <span className="dim" title="Sin control de inventario">—</span>;
+  if (p.stock === 0)
+    return (
+      <span className="badge b-ambar" title="Sin stock">
+        {p.proveedor ? `Pend. proveedor · ${p.proveedor}` : "Pend. proveedor"}
+      </span>
+    );
+  return <span className="mono" style={{ color: "var(--verde)", fontWeight: 700 }}>{p.stock}</span>;
+}
+
+function StockEditable({ p, onGuardar }) {
   const [edit, setEdit] = useState(false);
-  const [v, setV] = useState(String(p.precio));
+  const [v, setV] = useState(String(p.stock >= 0 ? p.stock : ""));
+
+  const guardar = () => {
+    setEdit(false);
+    const n = v.trim() === "" ? -1 : parseInt(v, 10);
+    if (Number.isNaN(n)) return toast("Stock inválido.", "error");
+    if (n !== p.stock) onGuardar(n);
+  };
 
   if (!edit)
     return (
       <span className="precio-editable">
-        <strong>{dinero(p.precio)}</strong>
-        <button className="btn btn-enlace" onClick={() => setEdit(true)} title="Editar precio">
+        <StockBadge p={p} />
+        <button className="btn btn-enlace" onClick={() => setEdit(true)} title="Ajustar stock">
           <PencilSimple size={13} />
         </button>
       </span>
     );
 
-  const guardar = () => {
-    setEdit(false);
-    if (parseMoney(v) !== p.precio) onGuardar(v);
-  };
-
   return (
     <input
       className="mono"
       autoFocus
+      type="number"
+      min="-1"
       value={v}
+      placeholder="-1 = sin control"
       onChange={(e) => setV(e.target.value)}
       onBlur={guardar}
       onKeyDown={(e) => e.key === "Enter" && guardar()}
+      style={{ width: 92, textAlign: "right" }}
     />
   );
 }
@@ -269,13 +309,17 @@ function PrecioForm({ inicial, cats, onGuardar, onCancelar }) {
     categoria: inicial?.categoria || "General",
     precio: inicial ? String(inicial.precio) : "",
     unidad: inicial?.unidad || "servicio",
+    stock: inicial ? String(inicial.stock >= 0 ? inicial.stock : "") : "",
+    proveedor: inicial?.proveedor || "",
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const todas = [...new Set([...cats, "General", ...(inicial ? [inicial.categoria] : [])])];
 
   const guardar = () => {
     if (!f.descripcion.trim()) return toast("La descripción es obligatoria.", "error");
-    onGuardar({ ...f, precio: parseMoney(f.precio) });
+    const stock = f.stock.trim() === "" ? -1 : parseInt(f.stock, 10);
+    if (Number.isNaN(stock)) return toast("Stock inválido: número entero o vacío.", "error");
+    onGuardar({ ...f, precio: parseMoney(f.precio), stock });
   };
 
   return (
@@ -299,6 +343,12 @@ function PrecioForm({ inicial, cats, onGuardar, onCancelar }) {
         </Campo>
         <Campo etiqueta="Unidad">
           <input value={f.unidad} onChange={set("unidad")} placeholder="servicio / hora / visita" />
+        </Campo>
+        <Campo etiqueta="Stock (repuestos)" ayuda="Dejá vacío si no se controla. Si falta, marcá «pendiente de proveedor».">
+          <input className="mono" value={f.stock === "" ? "" : f.stock} onChange={set("stock")} placeholder="vacío = sin control" />
+        </Campo>
+        <Campo etiqueta="Proveedor" ayuda="Si el repuesto no está en stock.">
+          <input value={f.proveedor} onChange={set("proveedor")} placeholder="Ej: a consultar / distribuidor X" />
         </Campo>
       </div>
       <div className="modal-pie" style={{ padding: 0, border: "none", marginTop: 4 }}>
@@ -329,7 +379,11 @@ function ImportarModal({ onCerrar, alImportar }) {
       fd.append("archivo", archivo);
       const r = await api.importarPrecios(fd, reemplazar);
       setResultado(r);
-      toast(`${r.importados} precios importados.`);
+      toast(
+        r.ajuste_pct
+          ? `${r.importados} precios importados con ajuste ${r.ajuste_pct}%.`
+          : `${r.importados} precios importados.`
+      );
       alImportar();
     } catch (e) {
       setResultado({ errores: [e.message], importados: 0 });
@@ -344,6 +398,8 @@ function ImportarModal({ onCerrar, alImportar }) {
         Elegí tu planilla (CSV, TXT o XLSX). Entiende formato argentino:{" "}
         <span className="mono">12.500,50</span>, punto y coma o coma, con o sin
         encabezado. Columnas: <span className="mono">categoria, codigo, descripcion, precio, unidad</span>.
+        La plantilla <strong>actualiza precios de ítems existentes</strong>: los ítems
+        nuevos se agregan desde esta pantalla.
       </p>
       <Campo etiqueta="Archivo">
         <input ref={ref} type="file" accept=".csv,.txt,.xlsx,.xlsm" />

@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS orden_items (
     descripcion TEXT NOT NULL,
     cantidad INTEGER DEFAULT 1,
     precio_unitario REAL DEFAULT 0,
-    tipo TEXT DEFAULT 'servicio'
+    tipo TEXT DEFAULT 'servicio',
+    codigo TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tickets (
@@ -122,7 +123,9 @@ CREATE TABLE IF NOT EXISTS precios (
     descripcion TEXT NOT NULL,
     categoria TEXT DEFAULT 'General',
     precio REAL DEFAULT 0,
-    unidad TEXT DEFAULT 'servicio'
+    unidad TEXT DEFAULT 'servicio',
+    stock INTEGER DEFAULT -1,
+    proveedor TEXT DEFAULT ''
 );
 """
 
@@ -138,7 +141,23 @@ class DB:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(ESQUEMA)
+        self._migrar()
         self.conn.commit()
+
+    def _migrar(self) -> None:
+        """Agrega columnas que faltan en bases creadas antes de la versión.
+
+        stock: -1 = no se controla stock; >= 0 = cantidad disponible.
+        proveedor: texto libre para repuestos pendientes de consulta.
+        """
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(precios)")}
+        if "stock" not in cols:
+            self.conn.execute("ALTER TABLE precios ADD COLUMN stock INTEGER DEFAULT -1")
+        if "proveedor" not in cols:
+            self.conn.execute("ALTER TABLE precios ADD COLUMN proveedor TEXT DEFAULT ''")
+        cols_items = {r["name"] for r in self.conn.execute("PRAGMA table_info(orden_items)")}
+        if "codigo" not in cols_items:
+            self.conn.execute("ALTER TABLE orden_items ADD COLUMN codigo TEXT DEFAULT ''")
 
     def cerrar(self) -> None:
         self.conn.close()
@@ -254,9 +273,10 @@ class DB:
         self.conn.execute("DELETE FROM orden_items WHERE orden_id = ?", (oid,))
         for it in items:
             self.conn.execute(
-                "INSERT INTO orden_items (orden_id, descripcion, cantidad, precio_unitario, tipo) "
-                "VALUES (?,?,?,?,?)",
-                (oid, it["descripcion"], it["cantidad"], it["precio_unitario"], it["tipo"]),
+                "INSERT INTO orden_items (orden_id, descripcion, cantidad, precio_unitario, tipo, codigo) "
+                "VALUES (?,?,?,?,?,?)",
+                (oid, it["descripcion"], it["cantidad"], it["precio_unitario"], it["tipo"],
+                 it.get("codigo", "") or ""),
             )
         self.conn.commit()
         self.dirty = True
@@ -315,6 +335,13 @@ class DB:
 
     def categorias_precio(self):
         return [r["categoria"] for r in self.q("SELECT DISTINCT categoria FROM precios ORDER BY categoria")]
+
+    def precios_con_stock(self):
+        """Repuestos con control de inventario (stock >= 0)."""
+        return self.q(
+            "SELECT * FROM precios WHERE stock >= 0 AND unidad IN ('unidad','mes') "
+            "ORDER BY categoria, descripcion COLLATE NOCASE"
+        )
 
     # --------------------------------------------------- presupuestos ----
     def presupuesto(self, pid):

@@ -128,16 +128,21 @@ El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
 
 ## Actualizar la lista de precios
 
-1. En la app: **Lista de precios → Plantilla (Excel/CSV)**. La plantilla se
-   genera con **la lista actual**: agregá o sacá filas en Excel y se reflejan
-   en la próxima descarga.
-2. Abrila con Excel, agregá los ítems nuevos (o cambiá precios) y guardala.
-3. **Lista de precios → Importar** y elegí tu archivo.
+1. En la app: **Lista de precios → Plantilla Excel**. Baja un `.xlsx` con
+   **todos los ítems actuales** y una celda de ajuste global.
+2. Abrila con Excel y ajustá precios:
+   - **Todo a la vez**: escribí el porcentaje en la celda **B1**
+     (ej: `4` si el IPC subió 4%). Al importar se aplica a todos los precios.
+   - **Ítem por ítem**: cambiá el precio en la columna `precio`.
+3. **Lista de precios → Importar** y elegí el archivo.
 
-Columnas (en cualquier orden, con o sin encabezado): `categoria, codigo,
-descripcion, precio, unidad`. Formatos: **.csv** (coma o punto y coma, como
-exporta Excel en español), **.xlsx** y **.txt**. Los montos se entienden en
-formato argentino (`15000`, `12.500,50`, `$ 1.250.000`).
+Los **ítems nuevos se agregan desde la web** (botón *Nuevo*): la planilla
+solo actualiza precios de ítems existentes. También podés ajustar todo por
+porcentaje desde la web: **Lista de precios → Ajuste global por porcentaje**.
+
+Columnas: `categoria, codigo, descripcion, precio, unidad`. Formatos:
+**.xlsx**, **.csv** (coma o punto y coma) y **.txt**. Montos en formato
+argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 
 - ¿Importar `.xlsx`? Una sola vez: `pip install openpyxl`
 - ¿Subieron los precios 10%? **Lista de precios → Actualizar por porcentaje**.

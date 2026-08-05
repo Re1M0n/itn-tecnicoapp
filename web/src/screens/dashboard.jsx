@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, dinero } from "../api.js";
 import { Badge, Cargando, Pagina, Vacio } from "../components.jsx";
 import { navegar } from "../router.jsx";
-import { Wrench, Ticket, Truck, Users, Tag, CheckCircle, Coins } from "@phosphor-icons/react";
+import { Wrench, Ticket, Truck, Users, Tag, CheckCircle, Coins, WarningCircle } from "@phosphor-icons/react";
 
 export function Dashboard() {
   const [r, setR] = useState(null);
@@ -27,7 +27,10 @@ export function Dashboard() {
     { n: dinero(r.saldo_pendiente), l: "Saldo por cobrar", c: "acento", i: <Coins size={17} /> },
     { n: r.clientes, l: "Clientes", c: "", i: <Users size={17} /> },
     { n: r.precios, l: "Precios cargados", c: "", i: <Tag size={17} /> },
+    { n: r.sin_stock, l: "Pendientes de proveedor", c: r.sin_stock > 0 ? "ambar" : "", i: <WarningCircle size={17} /> },
   ];
+
+  const haySinStock = (r.sin_stock_items || []).length > 0;
 
   return (
     <>
@@ -48,6 +51,30 @@ export function Dashboard() {
           </div>
         ))}
       </div>
+
+      {haySinStock && (
+        <section className="panel" style={{ borderColor: "#b45309", marginBottom: 16 }}>
+          <div className="panel-cab">
+            <strong style={{ color: "var(--ambar)" }}>
+              <WarningCircle size={16} weight="bold" style={{ verticalAlign: -2, marginRight: 6 }} />
+              Repuestos agotados — pendientes de consulta con proveedor
+            </strong>
+            <button className="btn btn-mini" onClick={() => navegar("/precios")}>
+              Ver lista de precios
+            </button>
+          </div>
+          <div className="panel-cuerpo">
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {(r.sin_stock_items || []).map((p) => (
+                <span key={p.id} className="badge b-ambar">
+                  {p.descripcion}
+                  {p.proveedor ? ` · ${p.proveedor}` : ""}
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="dos-col">
         <section className="panel">

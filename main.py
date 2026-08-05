@@ -36,7 +36,7 @@ def selfcheck() -> None:
         assert len(db.ordenes_activas()) >= 3, "órdenes demo"
 
         plantilla = precios.generar_plantilla()
-        items, errores = precios.parsear_archivo(plantilla)
+        items, errores, pct = precios.parsear_archivo(plantilla)
         assert len(items) > 0 and not errores, "plantilla parseable"
         precios.aplicar(db, items, reemplazar=False)
         n = precios.actualizar_porcentaje(db, "Diagnóstico", 10)

@@ -595,10 +595,10 @@ class App:
                     continue
                 filas = [
                     [p["id"], p["codigo"], p["descripcion"], p["categoria"],
-                     fmt_money(p["precio"])]
+                     self._celda_stock(p), fmt_money(p["precio"])]
                     for p in self.db.precios_todos()
                 ]
-                sel = ver_lista(["ID", "CÓD", "DESCRIPCIÓN", "CATEGORÍA", "PRECIO"],
+                sel = ver_lista(["ID", "CÓD", "DESCRIPCIÓN", "CATEGORÍA", "STOCK", "PRECIO"],
                                 filas, titulo="Lista de precios", pagina_tam=10)
                 if not sel:
                     continue
@@ -607,8 +607,15 @@ class App:
                 if not cant:
                     continue
                 tipo = "repuesto" if p["unidad"] in ("unidad", "mes") else "servicio"
+                if tipo == "repuesto" and p["stock"] >= 0 and p["stock"] < cant:
+                    aviso_final(
+                        f"Sin stock suficiente: hay {p['stock']} y pedís {cant}. "
+                        "Reponé o marcá el ítem como pendiente de proveedor."
+                    )
+                    pausa()
+                    continue
                 servicios.agregar_item(self.db, oid, f"{p['descripcion']} ({p['codigo']})",
-                                       cant, p["precio"], tipo)
+                                       cant, p["precio"], tipo, p["codigo"])
                 ok("Ítem agregado.")
             else:
                 desc = pedir("Descripción del ítem", required=True)
@@ -623,6 +630,13 @@ class App:
                     continue
                 servicios.agregar_item(self.db, oid, desc, cant, precio, tipo)
                 ok("Ítem agregado.")
+
+    def _celda_stock(self, p) -> str:
+        if p["stock"] < 0:
+            return paint("—", "dim")
+        if p["stock"] == 0:
+            return paint("AGOTADO", "b_red")
+        return paint(str(p["stock"]), "b_green")
 
     def _mostrar_items(self, oid: str) -> None:
         items = self.db.orden_items(oid)
@@ -1089,6 +1103,15 @@ class App:
         return ver_lista(["ID", "CÓD", "DESCRIPCIÓN", "CATEGORÍA", "PRECIO"],
                          filas, titulo="Lista de precios", pagina_tam=10)
 
+    def _mostrar_stock(self, p) -> str:
+        """Texto legible del stock de un precio para la CLI."""
+        if p["stock"] < 0:
+            return paint("— (sin control)", "dim")
+        if p["stock"] == 0:
+            prov = f" · {p['proveedor']}" if p["proveedor"] else ""
+            return paint(f"AGOTADO · pendiente de proveedor{prov}", "b_red", "bold")
+        return paint(f"{p['stock']} unidad(es)", "b_green")
+
     def _listar_precios(self) -> None:
         sel = self._seleccionar_precio()
         if sel:
@@ -1102,14 +1125,42 @@ class App:
                     fila_campo("Categoría", p["categoria"]),
                     fila_campo("Precio", paint(fmt_money(p["precio"]), "bold", "b_green")),
                     fila_campo("Unidad", p["unidad"]),
+                    fila_campo("Stock", self._mostrar_stock(p)),
+                    fila_campo("Proveedor", p["proveedor"] or "—"),
                 ])
-                op = elegir("Acciones", [("Editar", "editar"), ("Eliminar", "eliminar")])
+                op = elegir("Acciones", [
+                    ("Editar", "editar"),
+                    ("Ajustar stock", "stock"),
+                    ("Eliminar", "eliminar"),
+                ])
                 if op == "editar":
                     self._editar_precio(sel)
+                elif op == "stock":
+                    self._ajustar_stock_cli(sel)
                 elif op == "eliminar" and confirmar("¿Eliminar este precio?"):
                     self.db.borrar("precios", "id", sel)
                     ok("Precio eliminado.")
                     pausa()
+
+    def _ajustar_stock_cli(self, pid: str) -> None:
+        p = self.db.precio(pid)
+        if not p:
+            return
+        print(paint(f"  Stock actual: {self._mostrar_stock(p)}", "dim"))
+        nuevo = pedir("Nuevo stock (número; vacío o -1 = sin control; 0 = agotado / pendiente proveedor)")
+        try:
+            stock = -1 if nuevo.strip() == "" else int(nuevo)
+        except ValueError:
+            aviso_final("Stock inválido: usá un número entero.")
+            pausa()
+            return
+        cambios = {"stock": max(-1, stock)}
+        if stock == 0:
+            prov = pedir("Proveedor / estado (ej: a consultar)", default=p["proveedor"])
+            cambios["proveedor"] = prov
+        self.db.actualizar("precios", "id", pid, cambios)
+        ok("Stock actualizado.")
+        pausa()
 
     def _agregar_precio(self) -> None:
         limpiar()
@@ -1124,10 +1175,20 @@ class App:
         codigo = pedir("Código (opcional)", default="")
         precio = pedir_monto("Precio")
         unidad = pedir("Unidad (servicio / hora / visita / unidad / mes)", default="servicio")
+        stock = -1
+        if unidad in ("unidad", "mes"):
+            stock_s = pedir("Stock inicial (número; vacío = sin control)", default="")
+            try:
+                stock = -1 if not stock_s.strip() else max(-1, int(stock_s))
+            except ValueError:
+                aviso_final("Stock inválido: se deja sin control.")
+                pausa()
+                return
         self.db.insertar("precios", {
             "id": self.db.proximo_id("precios", "PR", 3),
             "codigo": codigo or self.db.proximo_id("precios", "PR", 3),
             "descripcion": desc, "categoria": cat, "precio": precio, "unidad": unidad,
+            "stock": stock, "proveedor": "",
         })
         ok("Precio cargado.")
         pausa()
@@ -1146,9 +1207,10 @@ class App:
         codigo = pedir("Código", default=p["codigo"])
         precio = pedir_monto("Precio", default=p["precio"])
         unidad = pedir("Unidad", default=p["unidad"])
+        proveedor = pedir("Proveedor (si falta, para marcar pendiente)", default=p["proveedor"])
         self.db.actualizar("precios", "id", pid, {
             "descripcion": desc, "categoria": cat, "codigo": codigo,
-            "precio": precio, "unidad": unidad,
+            "precio": precio, "unidad": unidad, "proveedor": proveedor,
         })
         ok("Precio actualizado.")
         pausa()
@@ -1162,13 +1224,15 @@ class App:
         if not ruta:
             return
         try:
-            items, errores = precios_mod.parsear_archivo(ruta)
+            items, errores, pct = precios_mod.parsear_archivo(ruta)
         except (ValueError, FileNotFoundError) as ex:
             error(str(ex))
             pausa()
             return
         limpiar()
         self._titulo("IMPORTAR PRECIOS", f"archivo: {Path(ruta).name}")
+        if pct:
+            ok(f"Ajuste global detectado: {pct:+.1f}% sobre {len(items)} ítem(s).")
         if errores:
             aviso_registros(f"{len(errores)} fila(s) con problemas:")
             for e in errores[:10]:
@@ -1179,16 +1243,30 @@ class App:
             error("No se encontraron ítems válidos en el archivo.")
             pausa()
             return
+        # La plantilla actualiza precios de ítems existentes: los ítems nuevos
+        # se agregan desde la web (o el menú), no importando una planilla.
+        nuevos = [
+            i["descripcion"]
+            for i in items
+            if i.get("codigo") and not self.db.precio_por_codigo(i["codigo"])
+        ]
+        if nuevos:
+            aviso_final(
+                "La planilla actualiza precios de ítems existentes. Los ítems "
+                "nuevos se agregan desde la web: " + "; ".join(nuevos[:5])
+            )
+            pausa()
+            return
         filas = [
             [i["codigo"] or "auto", i["descripcion"], i["categoria"],
              fmt_money(i["precio"]), i["unidad"]]
             for i in items[:12]
         ]
         table(["CÓDIGO", "DESCRIPCIÓN", "CATEGORÍA", "PRECIO", "UNIDAD"], filas)
-        print(paint(f"  … {len(items)} ítem(s) listos para importar.", "dim"))
+        print(paint(f"  … {len(items)} ítem(s) listos para actualizar.", "dim"))
         modo = elegir("¿Cómo importar?", [
-            ("Agregar a la lista actual (actualiza códigos repetidos)", "agregar"),
-            ("Reemplazar TODA la lista", "reemplazar"),
+            ("Actualizar precios de los ítems existentes", "agregar"),
+            ("Reemplazar TODA la lista (con estos ítems)", "reemplazar"),
         ])
         if modo is None:
             return
@@ -1315,11 +1393,13 @@ class App:
             "  La app hace un respaldo automático al salir si hubo cambios.",
         ])
         box("Importar precios", [
-            "  1. Lista de precios → Plantilla: genera data/plantilla_precios.csv",
-            "     con la lista actual (agregá o sacá filas en Excel).",
+            "  1. Lista de precios → Plantilla: genera plantilla_precios.xlsx",
+            "     con la lista actual. Para ajustar todos: poné el % en la",
+            "     celda B1 (ej: 4 si el IPC subió 4%).",
             "  2. Lista de precios → IMPORTAR desde archivo → tu .csv/.xlsx.",
             "",
-            "  ¿Tenés .xlsx? Instalá openpyxl una sola vez:  pip install openpyxl",
+            "  Los ítems NUEVOS se agregan desde la web; la planilla solo",
+            "  actualiza precios de ítems existentes.",
         ])
         box("Para el futuro", [
             "  La lógica (servicios.py) ya está separada de la terminal:",

@@ -222,7 +222,10 @@ export function OrdenNueva({ clienteInicial = "" }) {
   };
 
   const agregar = (p) => {
-    setItems((v) => [...v, { descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio, tipo: "servicio" }]);
+    setItems((v) => [
+      ...v,
+      { descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio, tipo: "servicio", codigo: p.codigo || "" },
+    ]);
     setSelector(false);
     toast("Ítem agregado.");
   };
@@ -458,7 +461,7 @@ export function OrdenDetalle({ id }) {
 
   const agregarItem = (p) => {
     api
-      .agregarItem(id, { descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio, tipo: "servicio" })
+      .agregarItem(id, { descripcion: p.descripcion, cantidad: 1, precio_unitario: p.precio, tipo: "servicio", codigo: p.codigo || "" })
       .then(() => {
         setSelector(false);
         toast("Ítem agregado.");

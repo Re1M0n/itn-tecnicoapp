@@ -105,6 +105,7 @@ export const api = {
   crearPrecio: (d) => req("POST", "/precios", d),
   editarPrecio: (id, d) => req("PUT", `/precios/${id}`, d),
   borrarPrecio: (id) => req("DELETE", `/precios/${id}`),
+  stockPrecio: (id, stock) => req("POST", `/precios/${id}/stock`, { stock }),
   importarPrecios: (fd, reemplazar) =>
     req("POST", `/precios/importar?reemplazar=${reemplazar ? "true" : "false"}`, fd),
   porcentajePrecios: (categoria, pct) =>

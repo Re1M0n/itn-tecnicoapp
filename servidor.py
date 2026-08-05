@@ -65,6 +65,7 @@ class ItemIn(BaseModel):
     cantidad: int = 1
     precio_unitario: float = 0.0
     tipo: str = "servicio"
+    codigo: str = ""
 
 
 class OrdenIn(BaseModel):
@@ -110,6 +111,8 @@ class PrecioIn(BaseModel):
     categoria: str = "General"
     precio: float = 0.0
     unidad: str = "servicio"
+    stock: int = -1  # -1 = sin control de inventario; >= 0 = cantidad disponible
+    proveedor: str = ""
 
 
 # ----------------------------------------------------------- auth y db -----
@@ -212,6 +215,7 @@ def api_resumen(db: DB = D):
         conteo[e] = 0
     for o in db.ordenes_todas():
         conteo[o["estado"]] = conteo.get(o["estado"], 0) + 1
+    sin_stock = db.q("SELECT * FROM precios WHERE stock = 0")
     return {
         "clientes": len(db.clientes_buscar()),
         "equipos": len(db.q("SELECT * FROM equipos")),
@@ -221,6 +225,11 @@ def api_resumen(db: DB = D):
         "tickets_abiertos": len(db.tickets_abiertos()),
         "retiros_pendientes": len(db.retiros_pendientes()),
         "precios": len(db.precios_todos()),
+        "sin_stock": len(sin_stock),
+        "sin_stock_items": [
+            {"id": p["id"], "descripcion": p["descripcion"], "proveedor": p["proveedor"] or ""}
+            for p in sin_stock
+        ],
         "facturado_mes": round(facturado_mes, 2),
         "facturado_total": round(facturado_total, 2),
         "saldo_pendiente": round(max(0, saldo_pendiente), 2),
@@ -336,11 +345,15 @@ def api_crear_orden(entrada: OrdenIn, db: DB = D):
         raise HTTPException(400, "Elegí un cliente válido.")
     items = [
         {"descripcion": i.descripcion, "cantidad": max(1, i.cantidad),
-         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo}
+         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo,
+         "codigo": getattr(i, "codigo", "") or ""}
         for i in entrada.items
     ]
     if not items:
         raise HTTPException(400, "La orden necesita al menos un ítem.")
+    faltan = servicios.chequear_stock(db, items)
+    if faltan:
+        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé o marcá pendiente de proveedor.")
     oid = servicios.crear_orden(
         db, entrada.cliente_id, entrada.equipo_id, entrada.modalidad,
         entrada.problema, entrada.diagnostico, entrada.fecha_prometida, items,
@@ -377,9 +390,16 @@ def api_estado_orden(oid: str, body: dict, db: DB = D):
 def api_agregar_item(oid: str, item: ItemIn, db: DB = D):
     if not db.orden(oid):
         raise HTTPException(404, "Orden no encontrada.")
-    servicios.agregar_item(
-        db, oid, item.descripcion, max(1, item.cantidad), max(0.0, item.precio_unitario), item.tipo
-    )
+    nuevo = {
+        "descripcion": item.descripcion, "cantidad": max(1, item.cantidad),
+        "precio_unitario": max(0.0, item.precio_unitario), "tipo": item.tipo,
+        "codigo": item.codigo,
+    }
+    faltan = servicios.chequear_stock(db, [nuevo])
+    if faltan:
+        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé o marcá pendiente de proveedor.")
+    servicios.agregar_item(db, oid, nuevo["descripcion"], nuevo["cantidad"], nuevo["precio_unitario"], nuevo["tipo"], nuevo["codigo"])
+    servicios._ajustar_stock(db, [nuevo], -1)
     return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
 
 
@@ -653,6 +673,7 @@ def api_crear_precio(entrada: PrecioIn, db: DB = D):
         "codigo": entrada.codigo.strip(), "descripcion": entrada.descripcion.strip(),
         "categoria": entrada.categoria or "General", "precio": max(0.0, entrada.precio),
         "unidad": entrada.unidad or "servicio",
+        "stock": max(-1, entrada.stock), "proveedor": entrada.proveedor.strip(),
     }], reemplazar=False)
     return {"ok": True}
 
@@ -665,6 +686,7 @@ def api_editar_precio(pid: str, entrada: PrecioIn, db: DB = D):
         "codigo": entrada.codigo.strip(), "descripcion": entrada.descripcion.strip(),
         "categoria": entrada.categoria or "General", "precio": max(0.0, entrada.precio),
         "unidad": entrada.unidad or "servicio",
+        "stock": max(-1, entrada.stock), "proveedor": entrada.proveedor.strip(),
     })
     return _d(db.precio(pid))
 
@@ -673,6 +695,19 @@ def api_editar_precio(pid: str, entrada: PrecioIn, db: DB = D):
 def api_borrar_precio(pid: str, db: DB = D):
     db.borrar("precios", "id", pid)
     return {"ok": True}
+
+
+@app.post("/api/precios/{pid}/stock")
+def api_stock_precio(pid: str, body: dict, db: DB = D):
+    """Ajusta el stock de un ítem (por ejemplo al recibir mercadería)."""
+    if not db.precio(pid):
+        raise HTTPException(404, "Precio no encontrado.")
+    try:
+        stock = max(-1, int((body or {}).get("stock", -1)))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Stock inválido.")
+    db.actualizar("precios", "id", pid, {"stock": stock})
+    return _d(db.precio(pid))
 
 
 @app.post("/api/precios/importar")
@@ -687,20 +722,39 @@ def api_importar_precios(archivo: UploadFile = File(...), reemplazar: bool = Fal
         ruta = Path(tmp) / nombre
         ruta.write_bytes(archivo.file.read())
         try:
-            items, errores = precios.parsear_archivo(ruta)
+            items, errores, pct = precios.parsear_archivo(ruta)
         except ValueError as e:
             raise HTTPException(400, str(e))
         if not items and not errores:
             raise HTTPException(400, "El archivo está vacío.")
+        # La plantilla es para AJUSTAR precios de ítems existentes: los ítems
+        # nuevos se agregan desde la web (o la CLI), no importando una planilla.
+        nuevos = [
+            it["descripcion"]
+            for it in items
+            if it.get("codigo") and not db.precio_por_codigo(it["codigo"])
+        ]
+        if nuevos:
+            raise HTTPException(
+                400,
+                "La plantilla actualiza precios de ítems existentes. Los ítems "
+                "nuevos se agregan desde la web: " + "; ".join(nuevos[:5]) + (
+                    "…" if len(nuevos) > 5 else ""
+                ),
+            )
         precios.aplicar(db, items, reemplazar=reemplazar)
-    return {"importados": len(items), "errores": errores}
+    return {"importados": len(items), "errores": errores, "ajuste_pct": pct if pct else 0}
 
 
 @app.get("/api/precios/plantilla")
 def api_plantilla(db: DB = D):
-    """Exporta la plantilla con la lista de precios actual (siempre fresca)."""
-    ruta = precios.generar_plantilla(db)
-    return FileResponse(ruta, filename="plantilla_precios.csv", media_type="text/csv")
+    """Exporta la plantilla xlsx (Excel) con la lista actual y celda de ajuste %.
+
+    La celda B1 lleva el ajuste global (ej: 4 para IPC): al importar el
+    archivo, ese porcentaje se aplica a todos los precios.
+    """
+    ruta = precios.generar_plantilla_xlsx(db)
+    return FileResponse(ruta, filename="plantilla_precios.xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.post("/api/precios/porcentaje")

@@ -82,7 +82,7 @@ def _filas_a_precios(filas: list, errores: list) -> list:
             "precio": round(precio, 2),
             "unidad": _celda(fila, mapa, tiene_header, "unidad", 4) or "servicio",
         })
-    return items
+    return items, errores
 
 
 def _leer_csv(ruta: Path) -> list:
@@ -128,17 +128,23 @@ def parsear_archivo(ruta):
         raise FileNotFoundError(f"No existe el archivo: {ruta}")
     ext = ruta.suffix.lower()
     errores: list = []
-    if ext in (".csv", ".txt"):
-        filas = _leer_csv(ruta)
-        return _filas_a_precios(filas, errores), errores
-    if ext in (".xlsx", ".xlsm"):
-        return _filas_a_precios(_leer_xlsx(ruta, errores), errores), errores
     if ext == ".xls":
         raise ValueError(
             "Los .xls viejos (Excel 97-2003) no se leen directo. "
             "Abrilo en Excel y guardalo como .xlsx o .csv, después volvé a intentar."
         )
-    raise ValueError(f"Extensión no soportada: {ext}. Usá .csv, .xlsx o .txt")
+    if ext in (".csv", ".txt"):
+        filas = _leer_csv(ruta)
+    elif ext in (".xlsx", ".xlsm"):
+        filas = _leer_xlsx(ruta, errores)
+    else:
+        raise ValueError(f"Extensión no soportada: {ext}. Usá .csv, .xlsx o .txt")
+    pct, filas = _detectar_ajuste_xlsx(filas)
+    items, errores = _filas_a_precios(filas, errores)
+    if pct and items:
+        for it in items:
+            it["precio"] = round(max(0.0, it["precio"] * (1 + pct / 100)), 2)
+    return items, errores, pct
 
 
 def aplicar(db, items: list, reemplazar: bool = False) -> None:
@@ -204,6 +210,101 @@ def generar_plantilla(db=None) -> Path:
     with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerows(filas)
     return ruta
+
+
+def generar_plantilla_xlsx(db=None) -> Path:
+    """Crea (o actualiza) data/plantilla_precios.xlsx con ajuste global por %.
+
+    El xlsx incluye una celda «Ajuste global % (ej: IPC)»: escribís el
+    porcentaje y al importar se aplica a todos los precios. La planilla se
+    regenera con la lista actual en cada descarga.
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    ruta = CARPETA_DATOS / "plantilla_precios.xlsx"
+    CARPETA_DATOS.mkdir(parents=True, exist_ok=True)
+
+    if db is not None:
+        precios_actuales = list(db.precios_todos())
+    else:
+        precios_actuales = []
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Precios"
+
+    ws["A1"] = "Ajuste global de precios %  (ej: 4 para IPC)"
+    ws["B1"] = 0
+    ws["A1"].font = Font(bold=True, color="155E75")
+    ws["B1"].fill = PatternFill("solid", fgColor="E0F2FE")
+    ws["B1"].border = _borde_xlsx()
+
+    ws["A2"] = ("Si ponés un número en la celda B1, al importar se aplica ese % a "
+                 "todos los precios. Dejalo en 0 para importar tal cual.")
+    ws["A2"].font = Font(italic=True, color="666666", size=9)
+
+    cabeceras = ["categoria", "codigo", "descripcion", "precio", "unidad"]
+    for j, h in enumerate(cabeceras, 1):
+        c = ws.cell(row=3, column=j, value=h)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="155E75")
+        c.border = _borde_xlsx()
+
+    if precios_actuales:
+        filas = [
+            [p["categoria"], p["codigo"] or "", p["descripcion"],
+             float(p["precio"]), p["unidad"] or "servicio"]
+            for p in precios_actuales
+        ]
+    else:
+        filas = [list(f) for f in _ITEMS_DEMO]
+        for f in filas:
+            f[3] = float(f[3])
+
+    for i, fila in enumerate(filas, 4):
+        for j, valor in enumerate(fila, 1):
+            c = ws.cell(row=i, column=j, value=valor)
+            c.border = _borde_xlsx()
+            if j == 4:
+                c.number_format = "#,##0.00"
+
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 12
+    ws.column_dimensions["C"].width = 48
+    ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 12
+    wb.save(ruta)
+    return ruta
+
+
+def _borde_xlsx():
+    from openpyxl.styles import Border, Side
+
+    fino = Side(style="thin", color="C9D6E0")
+    return Border(left=fino, right=fino, top=fino, bottom=fino)
+
+
+def _detectar_ajuste_xlsx(filas: list) -> tuple:
+    """Busca la fila «Ajuste global %» en la primera hoja. Devuelve (pct, filas_sin_marca).
+
+    El xlsx que generamos tiene en la fila 1 el rótulo y el porcentaje en B1
+    (segunda columna). Si aparece, se extrae y la fila se descarta.
+    """
+    pct = 0.0
+    sin_marca = []
+    for fila in filas:
+        primera = str(fila[0]).strip().lower() if fila and fila[0] is not None else ""
+        if "ajuste" in primera and "%" in primera:
+            try:
+                pct = float(str(fila[1]).replace("%", "").replace(",", "."))
+            except (TypeError, ValueError):
+                pct = 0.0
+            continue
+        if primera.startswith("si ponés") or primera.startswith("si pones"):
+            continue  # fila de ayuda del xlsx
+        sin_marca.append(fila)
+    return pct, sin_marca
 
 
 def exportar_csv(ruta, precios) -> int:

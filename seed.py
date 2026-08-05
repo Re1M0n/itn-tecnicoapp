@@ -47,7 +47,7 @@ def crear_demo(db: DB) -> None:
 
     # -------------------------------------------------------------- precios --
     plantilla = precios.generar_plantilla()
-    items, errores = precios.parsear_archivo(plantilla)
+    items, errores, pct = precios.parsear_archivo(plantilla)
     precios.aplicar(db, items, reemplazar=True)
 
     # -------------------------------------------------------------- órdenes --

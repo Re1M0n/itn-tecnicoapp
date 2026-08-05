@@ -23,6 +23,71 @@ from model import (
 # ============================================================ ÓRDENES =====
 
 
+# ========================================================= INVENTARIO =====
+
+
+def _codigo_referencia(descripcion: str) -> str:
+    """Extrae el código de la lista de precios de una descripción de ítem.
+
+    Los ítems que se agregan desde la lista de precios llevan el formato
+    «Descripción (CÓDIGO)»; este helper lo separa.
+    """
+    descripcion = descripcion.strip()
+    if descripcion.endswith(")") and "(" in descripcion:
+        posible = descripcion.rsplit("(", 1)[1][:-1].strip()
+        if posible and " " not in posible:
+            return posible
+    return ""
+
+
+def _precio_de_item(db: DB, item) -> object | None:
+    """Busca el ítem de la lista de precios vinculado a un ítem de orden."""
+    if item.get("codigo"):
+        return db.precio_por_codigo(item["codigo"])
+    cod = _codigo_referencia(item.get("descripcion", ""))
+    return db.precio_por_codigo(cod) if cod else None
+
+
+def chequear_stock(db: DB, items: list) -> list:
+    """Devuelve la lista de faltantes: descripciones de repuestos sin stock.
+
+    Compara cada ítem con su precio de referencia: si el ítem tiene control
+    de inventario (stock >= 0) y la cantidad pedida supera el disponible,
+    suma el faltante. No modifica nada.
+    """
+    faltan = []
+    usados = {}
+    for item in items:
+        if item.get("tipo") != "repuesto":
+            continue
+        p = _precio_de_item(db, item)
+        if not p or p["stock"] < 0:
+            continue  # sin control de inventario
+        cant = usados.get(p["id"], 0) + max(1, item.get("cantidad", 1))
+        usados[p["id"]] = cant
+        if cant > p["stock"]:
+            faltan.append(f"{p['descripcion']} (piden {cant}, hay {p['stock']})")
+    return faltan
+
+
+def _ajustar_stock(db: DB, items: list, delta: int) -> None:
+    """Descuenta (delta=-1) o devuelve (delta=+1) stock de repuestos."""
+    for item in items:
+        if item.get("tipo") != "repuesto":
+            continue
+        p = _precio_de_item(db, item)
+        if not p or p["stock"] < 0:
+            continue
+        cant = max(1, item.get("cantidad", 1))
+        nuevo = p["stock"] + delta * cant
+        db.actualizar("precios", "id", p["id"], {"stock": max(0, nuevo)})
+
+
+def restablecer_stock(db: DB, items: list) -> None:
+    """Devuelve al inventario los repuestos de una orden (al quitarlos o cancelarla)."""
+    _ajustar_stock(db, items, +1)
+
+
 def crear_orden(
     db: DB,
     cliente_id: str,
@@ -52,6 +117,7 @@ def crear_orden(
     })
     if items:
         db.guardar_items(oid, items)
+        _ajustar_stock(db, items, -1)
     if equipo_id:
         e = db.equipo(equipo_id)
         if e and e["estado"] == "En uso":
@@ -76,6 +142,8 @@ def cambiar_estado_orden(db: DB, oid: str, nuevo: str) -> bool:
     cambios = {"estado": nuevo, "historial": json.dumps(hist, ensure_ascii=False)}
     if nuevo == "Entregado":
         cambios["entregado_fecha"] = ahora()
+    if nuevo == "Cancelado":
+        restablecer_stock(db, [dict(i) for i in db.orden_items(oid)])
     db.actualizar("ordenes", "id", oid, cambios)
 
     if o["equipo_id"]:
@@ -96,13 +164,14 @@ def cambiar_estado_orden(db: DB, oid: str, nuevo: str) -> bool:
     return True
 
 
-def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str) -> None:
+def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str, codigo: str = "") -> None:
     items = [dict(i) for i in db.orden_items(oid)]
     items.append({
         "descripcion": descripcion,
         "cantidad": cantidad,
         "precio_unitario": precio_unitario,
         "tipo": tipo,
+        "codigo": codigo or "",
     })
     db.guardar_items(oid, items)
 
@@ -110,8 +179,9 @@ def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unita
 def quitar_item(db: DB, oid: str, indice: int) -> bool:
     items = [dict(i) for i in db.orden_items(oid)]
     if 0 <= indice < len(items):
-        items.pop(indice)
+        quitado = items.pop(indice)
         db.guardar_items(oid, items)
+        restablecer_stock(db, [quitado])
         return True
     return False
 
