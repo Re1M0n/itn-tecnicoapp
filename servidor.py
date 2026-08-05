@@ -1,0 +1,807 @@
+"""servidor.py — Capa web de ITN Tecnicoapp.
+
+Expone el motor (servicios.py + database.py) como API REST/JSON y sirve la
+interfaz web compilada (web/dist) en el mismo proceso. Un solo comando:
+
+    python main.py --web
+
+Acceso:
+    local   → http://localhost:8080
+    LAN     → http://IP-DE-ESTA-PC:8080   (desde cualquier equipo de la red)
+    externo → túnel (Cloudflare Tunnel) documentado en el README
+
+Seguridad: si se define ITN_TOKEN (o se pasa --token), todas las rutas
+(excepto la app y /api/auth) exigen el token en el header X-ITN-Token o como
+parámetro ?token=. Recomendado al exponerla por internet.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import tempfile
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+
+import precios
+import servicios
+from database import CARPETA_DATOS, RUTA_DB, DB
+from model import ESTADOS_ORDEN, ahora, hoy_iso
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic import BaseModel
+
+# ---------------------------------------------------------------- rutas ----
+CARPETA_APP = CARPETA_DATOS.parent
+DIST = CARPETA_APP / "web" / "dist"
+
+TOKEN = os.environ.get("ITN_TOKEN", "").strip()
+_hubo_cambios = False
+
+
+# ------------------------------------------------------------- modelos -----
+class ClienteIn(BaseModel):
+    nombre: str
+    telefono: str = ""
+    email: str = ""
+    direccion: str = ""
+    tipo: str = "Particular"
+    notas: str = ""
+
+
+class EquipoIn(BaseModel):
+    cliente_id: str = ""
+    tipo: str = "PC de escritorio"
+    marca: str = ""
+    modelo: str = ""
+    serial: str = ""
+    notas: str = ""
+
+
+class ItemIn(BaseModel):
+    descripcion: str
+    cantidad: int = 1
+    precio_unitario: float = 0.0
+    tipo: str = "servicio"
+
+
+class OrdenIn(BaseModel):
+    cliente_id: str
+    equipo_id: str = ""
+    modalidad: str = "En taller"
+    problema: str = ""
+    diagnostico: str = ""
+    fecha_prometida: str = ""
+    items: list[ItemIn] = []
+
+
+class TicketIn(BaseModel):
+    cliente_id: str
+    asunto: str
+    modo: str = "Remoto"
+    prioridad: str = "Media"
+    descripcion: str = ""
+    sesion_remota: str = ""
+
+
+class RetiroIn(BaseModel):
+    cliente_id: str
+    orden_id: str = ""
+    tipo: str = "Retiro"
+    fecha: str = ""
+    direccion: str = ""
+    descripcion: str = ""
+
+
+class PrecioIn(BaseModel):
+    codigo: str = ""
+    descripcion: str
+    categoria: str = "General"
+    precio: float = 0.0
+    unidad: str = "servicio"
+
+
+# ----------------------------------------------------------- auth y db -----
+def _token_valido(request: Request) -> bool:
+    if request.headers.get("x-itn-token") == TOKEN:
+        return True
+    return request.query_params.get("token") == TOKEN
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    # Al apagar el servidor: respaldo automático si hubo escrituras.
+    global _hubo_cambios
+    if _hubo_cambios and RUTA_DB.exists():
+        try:
+            db = DB()
+            db.hacer_backup()
+            db.limpiar_backups(10)
+            db.cerrar()
+        except Exception:
+            pass
+
+
+app = FastAPI(title="ITN Tecnicoapp API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _auth_http(request: Request, call_next):
+    if TOKEN:
+        p = request.url.path
+        abiertas = (
+            p == "/"
+            or p == "/favicon.ico"
+            or p.startswith("/assets/")
+            or p.startswith("/api/auth")
+        )
+        if not abiertas and not _token_valido(request):
+            return JSONResponse(
+                {"detalle": "Acceso restringido. Ingresá el token de esta instalación."},
+                status_code=401,
+            )
+    return await call_next(request)
+
+
+def get_db():
+    global _hubo_cambios
+    db = DB()
+    try:
+        yield db
+    finally:
+        if db.dirty:
+            _hubo_cambios = True
+        db.cerrar()
+
+
+D = Depends(get_db)
+
+
+# --------------------------------------------------------- serialización ----
+def _d(fila) -> dict:
+    return dict(fila) if fila else None
+
+
+def _orden_resumen(db: DB, o):
+    d = _d(o)
+    d["cliente_nombre"] = db.nombre_cliente(o["cliente_id"])
+    d["equipo_txt"] = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
+    d["total"] = round(db.total_orden(o["id"]), 2)
+    d["saldo"] = round(d["total"] - (o["adelanto"] or 0), 2)
+    return d
+
+
+# ---------------------------------------------------------------- rutas ----
+@app.get("/api/auth")
+def api_auth():
+    return {"requiere_token": bool(TOKEN), "servicio": "ITN Tecnicoapp"}
+
+
+@app.get("/api/resumen")
+def api_resumen(db: DB = D):
+    entregadas = db.q("SELECT * FROM ordenes WHERE estado = 'Entregado'")
+    mes = date.today().strftime("%Y-%m")
+    facturado_mes = sum(db.total_orden(o["id"]) for o in entregadas if o["entregado_fecha"].startswith(mes))
+    facturado_total = sum(db.total_orden(o["id"]) for o in entregadas)
+    activas = db.ordenes_activas()
+    saldo_pendiente = sum(
+        db.total_orden(o["id"]) - (o["adelanto"] or 0) for o in activas
+    )
+    conteo = {}
+    for e in ESTADOS_ORDEN:
+        conteo[e] = 0
+    for o in db.ordenes_todas():
+        conteo[o["estado"]] = conteo.get(o["estado"], 0) + 1
+    return {
+        "clientes": len(db.clientes_buscar()),
+        "equipos": len(db.q("SELECT * FROM equipos")),
+        "en_taller": len(db.q("SELECT * FROM equipos WHERE estado IN ('En taller','Listo para retirar')")),
+        "listas": len(db.q("SELECT * FROM ordenes WHERE estado = 'Listo'")),
+        "ordenes_activas": len(activas),
+        "tickets_abiertos": len(db.tickets_abiertos()),
+        "retiros_pendientes": len(db.retiros_pendientes()),
+        "precios": len(db.precios_todos()),
+        "facturado_mes": round(facturado_mes, 2),
+        "facturado_total": round(facturado_total, 2),
+        "saldo_pendiente": round(max(0, saldo_pendiente), 2),
+        "ordenes_por_estado": conteo,
+        "ultimas_ordenes": [_orden_resumen(db, o) for o in activas[:5]],
+    }
+
+
+# ------------------------------------------------------------- clientes ----
+@app.get("/api/clientes")
+def api_clientes(q: str = "", db: DB = D):
+    return [_d(r) for r in db.clientes_buscar(q)]
+
+
+@app.post("/api/clientes")
+def api_crear_cliente(entrada: ClienteIn, db: DB = D):
+    if not entrada.nombre.strip():
+        raise HTTPException(400, "El nombre es obligatorio.")
+    cid = db.proximo_id("clientes", "C")
+    db.insertar("clientes", {
+        "id": cid, "nombre": entrada.nombre.strip(), "telefono": entrada.telefono.strip(),
+        "email": entrada.email.strip(), "direccion": entrada.direccion.strip(),
+        "tipo": entrada.tipo or "Particular", "notas": entrada.notas, "creado": ahora(),
+    })
+    return _d(db.cliente(cid))
+
+
+@app.get("/api/clientes/{cid}")
+def api_cliente(cid: str, db: DB = D):
+    c = db.cliente(cid)
+    if not c:
+        raise HTTPException(404, "Cliente no encontrado.")
+    return {
+        "cliente": _d(c),
+        "equipos": [_d(r) for r in db.equipos_de(cid)],
+        "ordenes": [_orden_resumen(db, o) for o in db.ordenes_de(cid)],
+        "tickets": [_d(r) for r in db.tickets_de(cid)],
+        "retiros": [_d(r) for r in db.retiros_de(cid)],
+    }
+
+
+@app.put("/api/clientes/{cid}")
+def api_editar_cliente(cid: str, entrada: ClienteIn, db: DB = D):
+    if not db.cliente(cid):
+        raise HTTPException(404, "Cliente no encontrado.")
+    db.actualizar("clientes", "id", cid, {
+        "nombre": entrada.nombre.strip(), "telefono": entrada.telefono.strip(),
+        "email": entrada.email.strip(), "direccion": entrada.direccion.strip(),
+        "tipo": entrada.tipo or "Particular", "notas": entrada.notas,
+    })
+    return _d(db.cliente(cid))
+
+
+@app.delete("/api/clientes/{cid}")
+def api_borrar_cliente(cid: str, db: DB = D):
+    if db.ordenes_de(cid):
+        raise HTTPException(400, "El cliente tiene órdenes; no se puede borrar.")
+    for e in db.equipos_de(cid):
+        db.borrar("equipos", "id", e["id"])
+    for t in db.tickets_de(cid):
+        db.borrar("tickets", "id", t["id"])
+    for r in db.retiros_de(cid):
+        db.borrar("retiros", "id", r["id"])
+    db.borrar("clientes", "id", cid)
+    return {"ok": True}
+
+
+# -------------------------------------------------------------- equipos ----
+@app.post("/api/clientes/{cid}/equipos")
+def api_crear_equipo(cid: str, entrada: EquipoIn, db: DB = D):
+    if not db.cliente(cid):
+        raise HTTPException(404, "Cliente no encontrado.")
+    eid = db.proximo_id("equipos", "E")
+    db.insertar("equipos", {
+        "id": eid, "cliente_id": cid, "tipo": entrada.tipo,
+        "marca": entrada.marca.strip(), "modelo": entrada.modelo.strip(),
+        "serial": entrada.serial.strip(), "estado": "En uso", "notas": entrada.notas,
+    })
+    return _d(db.equipo(eid))
+
+
+@app.put("/api/equipos/{eid}")
+def api_editar_equipo(eid: str, entrada: EquipoIn, db: DB = D):
+    if not db.equipo(eid):
+        raise HTTPException(404, "Equipo no encontrado.")
+    db.actualizar("equipos", "id", eid, {
+        "tipo": entrada.tipo, "marca": entrada.marca.strip(),
+        "modelo": entrada.modelo.strip(), "serial": entrada.serial.strip(),
+        "notas": entrada.notas,
+    })
+    return _d(db.equipo(eid))
+
+
+@app.delete("/api/equipos/{eid}")
+def api_borrar_equipo(eid: str, db: DB = D):
+    db.borrar("equipos", "id", eid)
+    return {"ok": True}
+
+
+# --------------------------------------------------------------- órdenes ----
+@app.get("/api/ordenes")
+def api_ordenes(estado: str = "activas", db: DB = D):
+    if estado == "todas":
+        filas = db.ordenes_todas()
+    else:
+        filas = db.ordenes_activas()
+    return [_orden_resumen(db, o) for o in filas]
+
+
+@app.post("/api/ordenes")
+def api_crear_orden(entrada: OrdenIn, db: DB = D):
+    if not db.cliente(entrada.cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    items = [
+        {"descripcion": i.descripcion, "cantidad": max(1, i.cantidad),
+         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo}
+        for i in entrada.items
+    ]
+    if not items:
+        raise HTTPException(400, "La orden necesita al menos un ítem.")
+    oid = servicios.crear_orden(
+        db, entrada.cliente_id, entrada.equipo_id, entrada.modalidad,
+        entrada.problema, entrada.diagnostico, entrada.fecha_prometida, items,
+    )
+    return _orden_resumen(db, db.orden(oid))
+
+
+@app.get("/api/ordenes/{oid}")
+def api_orden(oid: str, db: DB = D):
+    o = db.orden(oid)
+    if not o:
+        raise HTTPException(404, "Orden no encontrada.")
+    d = _orden_resumen(db, o)
+    d["historial"] = json.loads(o["historial"] or "[]")
+    d["estados_posibles"] = servicios.estados_posibles_orden(db, oid)
+    equipo = db.equipo(o["equipo_id"]) if o["equipo_id"] else None
+    return {
+        "orden": d,
+        "cliente": _d(db.cliente(o["cliente_id"])),
+        "equipo": _d(equipo),
+        "items": [_d(r) for r in db.orden_items(oid)],
+    }
+
+
+@app.post("/api/ordenes/{oid}/estado")
+def api_estado_orden(oid: str, body: dict, db: DB = D):
+    nuevo = (body or {}).get("nuevo", "")
+    if not servicios.cambiar_estado_orden(db, oid, nuevo):
+        raise HTTPException(400, f"No se puede pasar a «{nuevo}» desde el estado actual.")
+    return _orden_resumen(db, db.orden(oid))
+
+
+@app.post("/api/ordenes/{oid}/items")
+def api_agregar_item(oid: str, item: ItemIn, db: DB = D):
+    if not db.orden(oid):
+        raise HTTPException(404, "Orden no encontrada.")
+    servicios.agregar_item(
+        db, oid, item.descripcion, max(1, item.cantidad), max(0.0, item.precio_unitario), item.tipo
+    )
+    return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
+
+
+@app.delete("/api/ordenes/{oid}/items/{idx}")
+def api_quitar_item(oid: str, idx: int, db: DB = D):
+    if not servicios.quitar_item(db, oid, idx):
+        raise HTTPException(400, "Ítem no válido.")
+    return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
+
+
+@app.post("/api/ordenes/{oid}/adelanto")
+def api_adelanto(oid: str, body: dict, db: DB = D):
+    if not db.orden(oid):
+        raise HTTPException(404, "Orden no encontrada.")
+    try:
+        valor = max(0.0, float((body or {}).get("adelanto", 0)))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Adelanto inválido.")
+    db.actualizar("ordenes", "id", oid, {"adelanto": valor})
+    return _orden_resumen(db, db.orden(oid))
+
+
+@app.get("/api/ordenes/{oid}/whatsapp")
+def api_whatsapp(oid: str, db: DB = D):
+    o = db.orden(oid)
+    if not o:
+        raise HTTPException(404, "Orden no encontrada.")
+    c = db.cliente(o["cliente_id"])
+    if not c or not c["telefono"]:
+        raise HTTPException(400, "El cliente no tiene teléfono cargado.")
+    texto = servicios.mensaje_orden_listo(c["nombre"], oid, db.descripcion_equipo(o["equipo_id"]))
+    return {"url": servicios.whatsapp_url(c["telefono"], texto), "mensaje": texto}
+
+
+@app.get("/api/ordenes/{oid}/recibo", response_class=HTMLResponse)
+def api_recibo(oid: str, db: DB = D):
+    if not db.orden(oid):
+        raise HTTPException(404, "Orden no encontrada.")
+    return servicios.recibo_html(db, oid)
+
+
+@app.get("/api/ordenes/{oid}/ticket", response_class=HTMLResponse)
+def api_ticket_termico(oid: str, db: DB = D):
+    if not db.orden(oid):
+        raise HTTPException(404, "Orden no encontrada.")
+    return _ticket_orden_html(db, oid)
+
+
+# ---------------------------------------------------------------- tickets ----
+@app.get("/api/tickets")
+def api_tickets(estado: str = "abiertos", db: DB = D):
+    filas = db.tickets_abiertos() if estado != "todos" else db.tickets_todos()
+    salida = []
+    for t in filas:
+        d = _d(t)
+        d["cliente_nombre"] = db.nombre_cliente(t["cliente_id"])
+        d["historial"] = json.loads(t["historial"] or "[]")
+        salida.append(d)
+    return salida
+
+
+@app.post("/api/tickets")
+def api_crear_ticket(entrada: TicketIn, db: DB = D):
+    if not entrada.asunto.strip():
+        raise HTTPException(400, "El asunto es obligatorio.")
+    tid = db.proximo_id("tickets", "TKT")
+    db.insertar("tickets", {
+        "id": tid, "cliente_id": entrada.cliente_id, "asunto": entrada.asunto.strip(),
+        "modo": entrada.modo, "prioridad": entrada.prioridad, "estado": "Abierto",
+        "descripcion": entrada.descripcion, "sesion_remota": entrada.sesion_remota.strip(),
+        "historial": json.dumps([f"{ahora()} · Ticket creado — {entrada.modo}"], ensure_ascii=False),
+        "creado": ahora(),
+    })
+    return _d(db.ticket(tid))
+
+
+@app.post("/api/tickets/{tid}/estado")
+def api_estado_ticket(tid: str, body: dict, db: DB = D):
+    nuevo = (body or {}).get("nuevo", "")
+    if not servicios.cambiar_estado_ticket(db, tid, nuevo):
+        raise HTTPException(400, f"No se puede pasar a «{nuevo}» desde el estado actual.")
+    return _d(db.ticket(tid))
+
+
+@app.post("/api/tickets/{tid}/avance")
+def api_avance_ticket(tid: str, body: dict, db: DB = D):
+    texto = (body or {}).get("texto", "").strip()
+    if not texto:
+        raise HTTPException(400, "Escribí un avance.")
+    servicios.agregar_avance_ticket(db, tid, texto)
+    return _d(db.ticket(tid))
+
+
+@app.delete("/api/tickets/{tid}")
+def api_borrar_ticket(tid: str, db: DB = D):
+    db.borrar("tickets", "id", tid)
+    return {"ok": True}
+
+
+# -------------------------------------------------------------- retiros ----
+@app.get("/api/retiros")
+def api_retiros(estado: str = "pendientes", db: DB = D):
+    filas = db.retiros_pendientes() if estado != "todos" else db.retiros_todos()
+    salida = []
+    for r in filas:
+        d = _d(r)
+        d["cliente_nombre"] = db.nombre_cliente(r["cliente_id"])
+        cliente = db.cliente(r["cliente_id"])
+        d["telefono"] = (cliente["telefono"] if cliente else "") or ""
+        salida.append(d)
+    return salida
+
+
+@app.post("/api/retiros")
+def api_crear_retiro(entrada: RetiroIn, db: DB = D):
+    if not db.cliente(entrada.cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    rid = db.proximo_id("retiros", "RE")
+    db.insertar("retiros", {
+        "id": rid, "cliente_id": entrada.cliente_id, "orden_id": entrada.orden_id,
+        "tipo": entrada.tipo, "estado": "Pendiente",
+        "fecha": entrada.fecha or hoy_iso(), "direccion": entrada.direccion.strip(),
+        "descripcion": entrada.descripcion.strip(), "creado": ahora(),
+    })
+    return _d(db.retiro(rid))
+
+
+@app.post("/api/retiros/{rid}/estado")
+def api_estado_retiro(rid: str, body: dict, db: DB = D):
+    nuevo = (body or {}).get("nuevo", "")
+    if not servicios.cambiar_estado_retiro(db, rid, nuevo):
+        raise HTTPException(400, f"No se puede pasar a «{nuevo}» desde el estado actual.")
+    return _d(db.retiro(rid))
+
+
+@app.delete("/api/retiros/{rid}")
+def api_borrar_retiro(rid: str, db: DB = D):
+    db.borrar("retiros", "id", rid)
+    return {"ok": True}
+
+
+@app.get("/api/retiros/{rid}/ticket", response_class=HTMLResponse)
+def api_ticket_retiro(rid: str, db: DB = D):
+    if not db.retiro(rid):
+        raise HTTPException(404, "Retiro no encontrado.")
+    return _ticket_retiro_html(db, rid)
+
+
+# --------------------------------------------------------------- precios ----
+@app.get("/api/precios")
+def api_precios(q: str = "", categoria: str = "", db: DB = D):
+    filas = db.precios_todos()
+    if categoria:
+        filas = [p for p in filas if p["categoria"] == categoria]
+    if q:
+        t = q.lower()
+        filas = [p for p in filas if t in p["descripcion"].lower() or t in (p["codigo"] or "").lower()]
+    return [_d(p) for p in filas]
+
+
+@app.get("/api/precios/categorias")
+def api_categorias(db: DB = D):
+    return db.categorias_precio()
+
+
+@app.post("/api/precios")
+def api_crear_precio(entrada: PrecioIn, db: DB = D):
+    if not entrada.descripcion.strip():
+        raise HTTPException(400, "La descripción es obligatoria.")
+    precios.aplicar(db, [{
+        "codigo": entrada.codigo.strip(), "descripcion": entrada.descripcion.strip(),
+        "categoria": entrada.categoria or "General", "precio": max(0.0, entrada.precio),
+        "unidad": entrada.unidad or "servicio",
+    }], reemplazar=False)
+    return {"ok": True}
+
+
+@app.put("/api/precios/{pid}")
+def api_editar_precio(pid: str, entrada: PrecioIn, db: DB = D):
+    if not db.precio(pid):
+        raise HTTPException(404, "Precio no encontrado.")
+    db.actualizar("precios", "id", pid, {
+        "codigo": entrada.codigo.strip(), "descripcion": entrada.descripcion.strip(),
+        "categoria": entrada.categoria or "General", "precio": max(0.0, entrada.precio),
+        "unidad": entrada.unidad or "servicio",
+    })
+    return _d(db.precio(pid))
+
+
+@app.delete("/api/precios/{pid}")
+def api_borrar_precio(pid: str, db: DB = D):
+    db.borrar("precios", "id", pid)
+    return {"ok": True}
+
+
+@app.post("/api/precios/importar")
+def api_importar_precios(archivo: UploadFile = File(...), reemplazar: bool = False, db: DB = D):
+    if not archivo.filename:
+        raise HTTPException(400, "Elegí un archivo.")
+    nombre = Path(archivo.filename or "archivo").name
+    ext = Path(nombre).suffix.lower()
+    if ext not in (".csv", ".txt", ".xlsx", ".xlsm"):
+        raise HTTPException(400, f"Extensión no soportada: {ext}. Usá .csv, .xlsx o .txt")
+    with tempfile.TemporaryDirectory() as tmp:
+        ruta = Path(tmp) / nombre
+        ruta.write_bytes(archivo.file.read())
+        try:
+            items, errores = precios.parsear_archivo(ruta)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not items and not errores:
+            raise HTTPException(400, "El archivo está vacío.")
+        precios.aplicar(db, items, reemplazar=reemplazar)
+    return {"importados": len(items), "errores": errores}
+
+
+@app.get("/api/precios/plantilla")
+def api_plantilla():
+    ruta = precios.generar_plantilla()
+    return FileResponse(ruta, filename="plantilla_precios.csv", media_type="text/csv")
+
+
+@app.post("/api/precios/porcentaje")
+def api_porcentaje(body: dict, db: DB = D):
+    categoria = (body or {}).get("categoria", "__todas__")
+    try:
+        pct = float((body or {}).get("pct", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Porcentaje inválido.")
+    if categoria not in db.categorias_precio() and categoria != "__todas__":
+        raise HTTPException(400, "Categoría no válida.")
+    n = precios.actualizar_porcentaje(db, categoria, pct)
+    return {"actualizados": n}
+
+
+# -------------------------------------------------------------- respaldos ----
+@app.get("/api/respaldos")
+def api_respaldos():
+    carpeta = RUTA_DB.parent / "backups"
+    lista = []
+    if carpeta.exists():
+        for p in sorted(carpeta.glob("*.zip"), reverse=True):
+            st = p.stat()
+            lista.append({"nombre": p.name, "fecha": st.st_mtime, "kb": st.st_size // 1024})
+    return lista
+
+
+@app.post("/api/respaldos")
+def api_crear_respaldo():
+    db = DB()
+    destino = db.hacer_backup()
+    db.limpiar_backups(10)
+    db.cerrar()
+    return {"ok": True, "nombre": destino.name}
+
+
+@app.post("/api/respaldos/restaurar")
+def api_restaurar(body: dict):
+    nombre = Path((body or {}).get("archivo", "")).name
+    carpeta = RUTA_DB.parent / "backups"
+    archivo = carpeta / nombre
+    if not archivo.is_file():
+        raise HTTPException(404, "Respaldo no encontrado.")
+    db = DB()
+    db.restaurar_backup(archivo)
+    db.cerrar()
+    return {"ok": True}
+
+
+# ------------------------------------------------------- tickets térmicos ----
+def _esc(t) -> str:
+    """Escapa HTML para los tickets (los datos vienen de lo que carga el usuario)."""
+    return html.escape(str(t), quote=True)
+
+
+def _ticket_orden_html(db: DB, oid: str) -> str:
+    o = db.orden(oid)
+    c = db.cliente(o["cliente_id"])
+    items = db.orden_items(oid)
+    total = db.total_orden(oid)
+    equipo = _esc(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
+    filas = "".join(
+        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:26])}</td><td>{it['cantidad']}x</td>"
+        f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
+        for i, it in enumerate(items, 1)
+    )
+    cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · ITN</title>
+<style>
+  @page {{ size: 80mm auto; margin: 0; }}
+  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  body {{ width: 72mm; margin: 0 auto; padding: 4mm 2mm;
+         font-family: 'Consolas','Courier New',monospace; font-size: 10.5px;
+         color: #000; background: #fff; }}
+  .c {{ text-align: center; }}
+  .t {{
+      text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 2px;
+      border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
+  }}
+  .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
+  table {{ width: 100%; border-collapse: collapse; }}
+  td {{ padding: 1px 0; vertical-align: top; }}
+  .r {{ text-align: right; white-space: nowrap; }}
+  .tot {{ font-weight: bold; }}
+  .saldo {{ font-weight: bold; font-size: 13px; }}
+  .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
+         font-family: inherit; font-size: 13px; font-weight: bold;
+         border: 2px solid #000; background: #000; color: #fff; }}
+  @media print {{ .btn {{ display: none; }} }}
+</style></head><body>
+  <div class="t">ITN</div>
+  <div class="c">Informatizá tu negocio<br>Tel/WhatsApp: +54 11 6246-5566</div>
+  <div class="sep"></div>
+  <table>
+    <tr><td><b>{o['id']}</b></td><td class="r">{o['creado']}</td></tr>
+    <tr><td colspan="2">Cliente: {cliente}</td></tr>
+    {f"<tr><td colspan='2'>Equipo: {equipo}</td></tr>" if equipo else ""}
+    <tr><td colspan="2">Problema: {_esc(o['problema'] or '—')}</td></tr>
+    <tr><td>Modalidad: {o['modalidad']}</td><td class="r">Estado: {o['estado']}</td></tr>
+  </table>
+  <div class="sep"></div>
+  <table>
+    {filas or "<tr><td>(sin ítems)</td></tr>"}
+  </table>
+  <div class="sep"></div>
+  <table>
+    <tr><td>TOTAL</td><td class="r">${total:.2f}</td></tr>
+    <tr><td>ADELANTO</td><td class="r">${o['adelanto']:.2f}</td></tr>
+    <tr class="saldo"><td>SALDO A ABONAR</td><td class="r">${max(0.0, total - o['adelanto']):.2f}</td></tr>
+  </table>
+  <div class="sep"></div>
+  <div class="c">Gracias por confiar en ITN.</div>
+  <button class="btn" onclick="window.print()">IMPRIMIR TICKET</button>
+  <script>setTimeout(function(){{ window.print(); }}, 450);</script>
+</body></html>"""
+
+
+def _ticket_retiro_html(db: DB, rid: str) -> str:
+    r = db.retiro(rid)
+    c = db.cliente(r["cliente_id"])
+    cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
+    dir_txt = _esc(r["direccion"] or "—")
+    detalle = _esc(r["descripcion"])
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>{r['tipo']} {rid} · ITN</title>
+<style>
+  @page {{ size: 80mm auto; margin: 0; }}
+  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  body {{ width: 72mm; margin: 0 auto; padding: 4mm 2mm;
+         font-family: 'Consolas','Courier New',monospace; font-size: 11px;
+         color: #000; background: #fff; }}
+  .c {{ text-align: center; }}
+  .t {{
+      text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 2px;
+      border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
+  }}
+  .tipo {{ text-align: center; font-size: 16px; font-weight: bold; margin: 4px 0; }}
+  .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
+  .big {{ font-size: 14px; font-weight: bold; }}
+  .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
+         font-family: inherit; font-size: 13px; font-weight: bold;
+         border: 2px solid #000; background: #000; color: #fff; }}
+  @media print {{ .btn {{ display: none; }} }}
+</style></head><body>
+  <div class="t">ITN</div>
+  <div class="c">Informatizá tu negocio<br>Tel/WhatsApp: +54 11 6246-5566</div>
+  <div class="sep"></div>
+  <div class="c">
+    <span class="tipo">{r['tipo'].upper()} DE EQUIPO</span><br>
+    {r['fecha'] or '—'}
+  </div>
+  <div class="sep"></div>
+  <div class="big">CLIENTE</div>
+  <div>{cliente}</div>
+  <div class="big">DIRECCIÓN</div>
+  <div>{dir_txt}</div>
+  {f"<div class='big'>DETALLE</div><div>{detalle}</div>" if r["descripcion"] else ""}
+  {f"<div>Orden: {r['orden_id']}</div>" if r["orden_id"] else ""}
+  <div class="sep"></div>
+  <div class="c">Gracias por confiar en ITN.</div>
+  <button class="btn" onclick="window.print()">IMPRIMIR TICKET</button>
+  <script>setTimeout(function(){{ window.print(); }}, 450);</script>
+</body></html>"""
+
+
+# ------------------------------------------------------ archivos estáticos ----
+def _ruta_segura(base: Path, ruta: str) -> Path | None:
+    """Resuelve ruta dentro de base, rechazando escapes (..) hacia afuera.
+
+    Sin esto, un request /assets/../../data/itn.db podría descargar la base
+    de datos con los datos de los clientes.
+    """
+    if ".." in ruta:
+        return None
+    candidato = (base / ruta).resolve()
+    if not candidato.is_relative_to(base.resolve()):
+        return None
+    return candidato if candidato.is_file() else None
+
+
+@app.get("/assets/{ruta:path}", include_in_schema=False)
+def _assets(ruta: str):
+    archivo = _ruta_segura(DIST / "assets", ruta)
+    if archivo:
+        return FileResponse(archivo)
+    return JSONResponse({"detalle": "No encontrado"}, status_code=404)
+
+
+@app.get("/{ruta:path}", include_in_schema=False)
+def _spa(ruta: str):
+    candidato = _ruta_segura(DIST, ruta) if ruta else None
+    if candidato:
+        return FileResponse(candidato)
+    indice = DIST / "index.html"
+    if indice.is_file():
+        return FileResponse(indice)
+    return HTMLResponse(
+        """<body style="font-family:Consolas,monospace;background:#0a0e13;color:#d7e2ee;padding:40px">
+        <h2>ITN Tecnicoapp — capa web</h2>
+        <p>La interfaz web no está compilada en <code>web/dist/</code>.</p>
+        <p>Si tenés Node instalado: <code>cd web &amp;&amp; npm install &amp;&amp; npm run build</code></p>
+        <p>Después volvé a entrar a esta página. La API está disponible en <code>/api</code>.</p>
+        </body>""",
+        status_code=200,
+    )
+
+
+# ------------------------------------------------------------ entrada -------
+def iniciar(host: str = "0.0.0.0", puerto: int = 8080) -> None:
+    """Levanta el servidor. Es lo que ejecuta `python main.py --web`."""
+    import uvicorn
+
+    print()
+    print("  ITN Tecnicoapp — modo web")
+    print(f"  Local : http://localhost:{puerto}")
+    print(f"  LAN   : http://<ip-de-esta-pc>:{puerto}")
+    if TOKEN:
+        print("  Token : activado (seguridad de acceso)")
+    print("  Para salir: Ctrl+C")
+    print()
+    uvicorn.run(app, host=host, port=puerto, log_level="warning")

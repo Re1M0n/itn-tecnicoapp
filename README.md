@@ -33,6 +33,85 @@ python main.py --check    # autocontrol del sistema
 >
 > ¿Linux o Mac? En vez del `.bat`, corré `python3 main.py` en una terminal.
 
+---
+
+## Modo web (PC, celular, tablet, tickets en el lugar)
+
+La misma app corre como **servidor web**: una interfaz en el navegador para
+usar desde la PC del taller, cualquier equipo de la red (LAN) y el celular
+cuando vas a retirar un equipo o a un domicilio (con impresión de tickets
+en impresora térmica).
+
+### 1. Arrancar el servidor (en la PC del taller)
+
+**Windows:** doble clic en **`iniciar_web.bat`** (la primera vez crea un
+entorno virtual e instala FastAPI + uvicorn automáticamente).
+
+**Linux / Mac:**
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python main.py --web
+```
+
+### 2. Entrar
+
+| Desde | URL |
+|---|---|
+| La PC del taller | `http://localhost:8080` |
+| Otros equipos de la **misma red** | `http://IP-de-la-PC:8080` (mirá con `ipconfig`; aceptá el aviso del firewall) |
+| **Desde afuera** (sin VPN) | túnel — ver abajo |
+
+### 3. Proteger el acceso (recomendado)
+
+Por defecto la red local confía en quien entra. Si vas a exponerla por
+internet, activá un token:
+
+```bash
+python main.py --web --token MI-TOKEN-SECRETO
+```
+
+La interfaz pedirá ese token al entrar (o `iniciar_web.bat` puede pasarlo).
+
+### 4. Desde internet sin VPN (Cloudflare Tunnel)
+
+Gratis y sin abrir puertos en el router. En la PC del taller:
+
+1. Instalá `cloudflared` (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/).
+2. Corré, apuntando al servidor de la app:
+   ```bash
+   cloudflared tunnel --url http://localhost:8080
+   ```
+3. Te da una URL `https://algo.trycloudflare.com`: abrila desde cualquier
+   lugar con internet, en el celular del técnico que hace el domicilio.
+
+> El dominio es temporal en modo prueba. Para una URL fija, creá un túnel
+> con nombre y (opcional) un dominio barato. En el panel de Cloudflare podés
+> además pedir **código por email** antes de entrar (Cloudflare Access,
+> gratis hasta ~50 usuarios): indispensable porque por esa URL circulan
+> nombres, teléfonos y direcciones de clientes.
+
+### Impresión de tickets (impresora térmica)
+
+Desde una **orden**: botón **Ticket 80 mm** → se abre el ticket (ancho 80 mm,
+blanco y negro) → botón Imprimir (o Ctrl+P) apuntando a la térmica.
+Desde **Retiros y entregas**: botón de impresora por movimiento — ideal para
+imprimir el ticket en el lugar del retiro/domicilio.
+También hay **Recibo A4** para entregar al cliente cuando retira el equipo.
+
+### Desarrollo del frontend
+
+La interfaz es una SPA en React (carpeta `web/`). Para tocarla:
+
+```bash
+cd web && npm install && npm run dev   # servidor de desarrollo en :5173
+npm run build                           # compila a web/dist (va al repo)
+```
+
+El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
+
+---
+
 ## Módulos
 
 | Módulo           | Qué hace                                                    |
@@ -68,12 +147,9 @@ formato argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 
 ## Hoja de ruta
 
-- **Capa web** (en desarrollo): API + interfaz en el navegador para usar desde
-  PC, LAN, celular y tablet, con impresión de tickets en impresora térmica
-  desde el lugar del retiro o el domicilio.
-- Importar clientes desde CSV.
-- El motor de negocio (`servicios.py`) ya está separado de la terminal para
-  que la versión web reutilice toda la lógica.
+- Importar clientes desde CSV (como ya se hace con los precios).
+- Reportes en la web (ingresos por mes, trabajo pendiente, exportación CSV).
+- Docker + Cloudflare Tunnel listos para levantar con un comando.
 
 ## Contribuir
 

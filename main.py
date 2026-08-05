@@ -1,10 +1,13 @@
 """main.py — Punto de entrada de ITN Tecnicoapp.
 
 Comandos:
-    python main.py             → inicia la app
-    python main.py --demo      → carga datos de ejemplo (si no hay datos)
-    python main.py --check     → autocontrol de los módulos principales
-    python main.py --no-color  → desactiva colores
+    python main.py                  → inicia la app (CLI)
+    python main.py --demo           → carga datos de ejemplo (si no hay datos)
+    python main.py --check          → autocontrol de los módulos principales
+    python main.py --no-color       → desactiva colores
+    python main.py --web            → modo web: API + interfaz en el navegador
+    python main.py --web --port 8080
+    python main.py --web --token MI-TOKEN   (protege el acceso)
 """
 
 from __future__ import annotations
@@ -58,6 +61,24 @@ def main(argv=None) -> None:
 
     if "--check" in args:
         selfcheck()
+        return
+
+    if "--web" in args:
+        import servidor
+
+        puerto = 8080
+        host = "0.0.0.0"
+        for i, a in enumerate(args):
+            if a == "--port" and i + 1 < len(args):
+                try:
+                    puerto = int(args[i + 1])
+                except ValueError:
+                    pass
+            if a == "--host" and i + 1 < len(args):
+                host = args[i + 1]
+            if a == "--token" and i + 1 < len(args):
+                os.environ["ITN_TOKEN"] = args[i + 1]
+        servidor.iniciar(host, puerto)
         return
 
     db = DB()

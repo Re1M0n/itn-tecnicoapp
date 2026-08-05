@@ -7,6 +7,7 @@ reutilizar todo esto tal cual.
 
 from __future__ import annotations
 
+import html
 import json
 import urllib.parse
 
@@ -265,15 +266,19 @@ def guardar_recibo_txt(db: DB, oid: str) -> str:
     return str(destino)
 
 
-def guardar_recibo_html(db: DB, oid: str) -> str:
-    """Guarda el recibo como HTML imprimible (se abre en el navegador)."""
+def _esc_html(t) -> str:
+    return html.escape(str(t), quote=True)
+
+
+def recibo_html(db: DB, oid: str) -> str:
+    """Genera el recibo como HTML imprimible (se abre en el navegador)."""
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
     total = total_orden(db, oid)
-    equipo = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
+    equipo = _esc_html(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
     filas = "".join(
-        f"<tr><td>{i}</td><td>{it['descripcion']}</td><td>{it['cantidad']}</td>"
+        f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}</td><td>{it['cantidad']}</td>"
         f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
@@ -294,10 +299,10 @@ def guardar_recibo_html(db: DB, oid: str) -> str:
   <p class="muted">Reparación y servicios IT — Tel/WhatsApp: +54 11 6246-5566</p>
   <hr>
   <p><strong>{o['id']}</strong> &nbsp;·&nbsp; {o['creado']}</p>
-  <p><strong>Cliente:</strong> {c['nombre'] if c else '—'} &nbsp; <strong>Tel:</strong> {c['telefono'] or '—'}</p>
+  <p><strong>Cliente:</strong> {_esc_html(c['nombre']) if c else '—'} &nbsp; <strong>Tel:</strong> {_esc_html(c['telefono'] or '—')}</p>
   {f"<p><strong>Equipo:</strong> {equipo}</p>" if equipo else ""}
-  <p><strong>Problema:</strong> {o['problema']}</p>
-  <p><strong>Modalidad:</strong> {o['modalidad']} &nbsp; <strong>Estado:</strong> {o['estado']}</p>
+  <p><strong>Problema:</strong> {_esc_html(o['problema'])}</p>
+  <p><strong>Modalidad:</strong> {_esc_html(o['modalidad'])} &nbsp; <strong>Estado:</strong> {_esc_html(o['estado'])}</p>
   <table>
     <tr><th>#</th><th>Descripción</th><th>Cant</th><th>P. Unit</th><th>Subtotal</th></tr>
     {filas}
@@ -307,6 +312,12 @@ def guardar_recibo_html(db: DB, oid: str) -> str:
   <p class="tot saldo">SALDO A ABONAR: ${max(0.0, total - o['adelanto']):.2f}</p>
   <p class="muted">Gracias por confiar en ITN.</p>
 </body></html>"""
+    return html
+
+
+def guardar_recibo_html(db: DB, oid: str) -> str:
+    """Guarda el recibo como HTML imprimible (se abre en el navegador)."""
+    html = recibo_html(db, oid)
     carpeta = CARPETA_DATOS / "recibos"
     carpeta.mkdir(parents=True, exist_ok=True)
     destino = carpeta / f"{oid}.html"

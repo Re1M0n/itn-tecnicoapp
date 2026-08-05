@@ -20,7 +20,25 @@ jobs:
           python-version: "3.11"
 
       - name: Compilar todos los módulos
-        run: python -m py_compile database.py model.py ui.py servicios.py precios.py seed.py reportes.py app.py main.py
+        run: python -m py_compile database.py model.py ui.py servicios.py precios.py seed.py reportes.py app.py main.py servidor.py
 
       - name: Autocontrol del motor
         run: python main.py --check
+
+  web:
+    name: Frontend (npm run build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar dependencias
+        working-directory: web
+        run: npm install --no-audit --no-fund
+
+      - name: Compilar la SPA
+        working-directory: web
+        run: npm run build

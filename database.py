@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import csv
 import datetime
+import os
 import shutil
 import sqlite3
 import zipfile
 from pathlib import Path
 
 CARPETA_DATOS = Path(__file__).resolve().parent / "data"
-RUTA_DB = CARPETA_DATOS / "itn.db"
+# La ruta de la base se puede cambiar con la variable de entorno ITN_DB
+# (útil para tests y para instalaciones que guarden datos en otro lado).
+RUTA_DB = Path(os.environ.get("ITN_DB", str(CARPETA_DATOS / "itn.db")))
 
 TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios"]
 

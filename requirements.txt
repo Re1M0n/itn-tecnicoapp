@@ -1,11 +1,12 @@
 # ITN Tecnicoapp - requisitos de Python
 #
-# El núcleo de la app usa SOLO la biblioteca estándar de Python:
-# no hace falta instalar nada para correrla (python main.py).
+# La CLI (python main.py) usa SOLO la biblioteca estándar: no hace falta
+# instalar nada para correrla.
 #
-# Dependencias opcionales:
+# La capa web (python main.py --web) necesita estas tres. `iniciar_web.bat`
+# las instala solas en un entorno virtual (.venv) la primera vez.
 #
-#   openpyxl   -> permite importar listas de precios desde .xlsx (Excel).
-#                 Instalar con:  pip install openpyxl
-#
-# (La futura capa web agregará fastapi y uvicorn aquí.)
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+openpyxl>=3.1

@@ -18,7 +18,13 @@ env/
 .DS_Store
 Thumbs.db
 
-# Builds (futuro empaquetado)
+# Builds de empaquetado Python (pyinstaller)
 dist/
 build/
 *.spec
+
+# Frontend: se ignoran las dependencias pero NO el build.
+# web/dist SÍ va al repo (así cualquier colega corre el modo web sin Node).
+# El orden importa: la negación debe ir después de la regla raíz `dist/`.
+!web/dist/
+web/node_modules/
