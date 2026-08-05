@@ -231,7 +231,7 @@ def ver_lista(cabeceras, filas, titulo=None, pagina_tam: int = 12, mensaje=None)
             inicio = pagina * pagina_tam
             porcion = filtradas[inicio : inicio + pagina_tam]
             filas_mostradas = [
-                [paint(inicio + i + 1, "b_yellow")] + f[1:] for i, f in enumerate(porcion)
+                [paint(inicio + i + 1, "b_yellow")] + f for i, f in enumerate(porcion)
             ]
             table(["Nº"] + cabeceras, filas_mostradas)
             print(paint(f"  Página {pagina + 1}/{total_pag} · {total} resultado(s)", "dim"))
