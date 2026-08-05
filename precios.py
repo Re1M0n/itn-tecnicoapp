@@ -1,0 +1,210 @@
+"""precios.py — Lista de precios: importar, exportar y actualizar.
+
+El objetivo es que actualizar precios sea extremadamente fácil: agarrás tu
+planilla (Excel, Google Sheets, CSV), la importás y listo.
+"""
+
+from __future__ import annotations
+
+import csv
+import unicodedata
+from pathlib import Path
+
+from database import CARPETA_DATOS
+from ui import parse_monto
+
+CABECERAS = ["categoria", "codigo", "descripcion", "precio", "unidad"]
+
+# Sinónimos aceptados para cada columna (mayúsculas/minúsculas/tildes no importan)
+_ALIASES = {
+    "categoria": ["categoria", "categoría", "cat", "grupo", "rubro", "tipo", "área", "area"],
+    "codigo": ["codigo", "código", "id", "ref", "referencia", "sku", "item"],
+    "descripcion": [
+        "descripcion", "descripción", "nombre", "detalle", "servicio",
+        "concepto", "producto", "tarea",
+    ],
+    "precio": ["precio", "precio unitario", "importe", "valor", "costo", "tarifa"],
+    "unidad": ["unidad", "unidades", "medida", "unit"],
+}
+
+
+def _norm(t: str) -> str:
+    t = t.lower().strip()
+    t = "".join(c for c in unicodedata.normalize("NFD", t) if unicodedata.category(c) != "Mn")
+    return "".join(c for c in t if c.isalnum())
+
+
+def _mapa_columnas(header: list) -> dict:
+    """Detecta qué columna es cada campo según los alias. {} si no hay encabezado."""
+    inverso = {}
+    for campo, aliases in _ALIASES.items():
+        for a in aliases:
+            inverso[_norm(a)] = campo
+    mapa = {}
+    for i, h in enumerate(header):
+        campo = inverso.get(_norm(h))
+        if campo and campo not in mapa:
+            mapa[campo] = i
+    return mapa
+
+
+def _celda(fila: list, mapa: dict, tiene_header: bool, campo: str, pos: int) -> str:
+    if tiene_header:
+        i = mapa.get(campo)
+        return fila[i].strip() if (i is not None and i < len(fila)) else ""
+    return fila[pos].strip() if pos < len(fila) else ""
+
+
+def _filas_a_precios(filas: list, errores: list) -> list:
+    """Convierte filas de texto a ítems de precio. Sin encabezado asume el orden:
+    categoria, codigo, descripcion, precio, unidad."""
+    if not filas:
+        raise ValueError("El archivo está vacío.")
+    mapa = _mapa_columnas(filas[0])
+    tiene_header = bool(mapa)
+    inicio = 1 if tiene_header else 0
+    items = []
+    for nfila, fila in enumerate(filas[inicio:], start=inicio + 1):
+        desc = _celda(fila, mapa, tiene_header, "descripcion", 2)
+        precio_s = _celda(fila, mapa, tiene_header, "precio", 3)
+        if not desc:
+            errores.append(f"Fila {nfila}: falta la descripción.")
+            continue
+        try:
+            precio = parse_monto(precio_s) if precio_s else 0.0
+        except ValueError:
+            errores.append(f"Fila {nfila}: precio inválido «{precio_s}».")
+            continue
+        items.append({
+            "codigo": _celda(fila, mapa, tiene_header, "codigo", 1),
+            "descripcion": desc,
+            "categoria": _celda(fila, mapa, tiene_header, "categoria", 0) or "General",
+            "precio": round(precio, 2),
+            "unidad": _celda(fila, mapa, tiene_header, "unidad", 4) or "servicio",
+        })
+    return items
+
+
+def _leer_csv(ruta: Path) -> list:
+    with open(ruta, encoding="utf-8-sig", newline="") as f:
+        muestra = f.read(4096)
+        f.seek(0)
+        delimitador = ","
+        if muestra.strip():
+            try:
+                delimitador = csv.Sniffer().sniff(muestra, delimiters=",;\t|").delimiter
+            except csv.Error:
+                pass
+        filas = [r for r in csv.reader(f, delimiter=delimitador) if any(c.strip() for c in r)]
+    return filas
+
+
+def _leer_xlsx(ruta: Path, errores: list) -> list:
+    try:
+        import openpyxl  # noqa: F401
+    except ImportError:
+        raise ValueError(
+            "Para importar .xlsx necesitás la librería openpyxl. "
+            "Instalala con:  pip install openpyxl\n"
+            "(Alternativa: guardá la planilla como CSV y volvé a intentar.)"
+        )
+    wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
+    ws = wb.active
+    filas = []
+    for fila in ws.iter_rows(values_only=True):
+        if any(c is not None and str(c).strip() for c in fila):
+            filas.append(["" if c is None else str(c).strip() for c in fila])
+    wb.close()
+    return filas
+
+
+def parsear_archivo(ruta):
+    """Lee un archivo y devuelve (items, errores). Soporta .csv, .txt y .xlsx.
+
+    Lanza ValueError si el archivo no existe o el formato no se puede leer.
+    """
+    ruta = Path(ruta)
+    if not ruta.exists():
+        raise FileNotFoundError(f"No existe el archivo: {ruta}")
+    ext = ruta.suffix.lower()
+    errores: list = []
+    if ext in (".csv", ".txt"):
+        filas = _leer_csv(ruta)
+        return _filas_a_precios(filas, errores), errores
+    if ext in (".xlsx", ".xlsm"):
+        return _filas_a_precios(_leer_xlsx(ruta, errores), errores), errores
+    if ext == ".xls":
+        raise ValueError(
+            "Los .xls viejos (Excel 97-2003) no se leen directo. "
+            "Abrilo en Excel y guardalo como .xlsx o .csv, después volvé a intentar."
+        )
+    raise ValueError(f"Extensión no soportada: {ext}. Usá .csv, .xlsx o .txt")
+
+
+def aplicar(db, items: list, reemplazar: bool = False) -> None:
+    """Vuelca los ítems a la base. Con reemplazar=True limpia la lista primero.
+    Los códigos repetidos se actualizan en lugar de duplicarse."""
+    if reemplazar:
+        db.ejecutar("DELETE FROM precios")
+    for it in items:
+        codigo = it["codigo"] or ""
+        existente = db.precio_por_codigo(codigo) if codigo else None
+        if existente:
+            cambios = {k: v for k, v in it.items() if k != "codigo"}
+            db.actualizar("precios", "id", existente["id"], cambios)
+        else:
+            nid = db.proximo_id("precios", "PR", 3)
+            if not codigo:
+                it["codigo"] = nid
+            db.insertar("precios", {"id": nid, **it})
+
+
+def generar_plantilla() -> Path:
+    """Crea data/plantilla_precios.csv (si no existe) y devuelve su ruta."""
+    ruta = CARPETA_DATOS / "plantilla_precios.csv"
+    if ruta.exists():
+        return ruta
+    filas = [
+        CABECERAS,
+        ["Diagnóstico", "DIA-01", "Diagnóstico y presupuesto", "15000", "servicio"],
+        ["Diagnóstico", "DIA-02", "Diagnóstico sin reparación", "0", "servicio"],
+        ["Limpieza", "LIM-01", "Limpieza interna + cambio de pasta térmica", "20000", "servicio"],
+        ["Software", "SW-01", "Formateo e instalación de Windows", "25000", "servicio"],
+        ["Software", "SW-02", "Instalación de programas (por hora)", "8000", "hora"],
+        ["Soporte remoto", "REM-01", "Soporte remoto (por hora)", "8000", "hora"],
+        ["Servicio a domicilio", "DOM-01", "Servicio a domicilio (visita)", "15000", "visita"],
+        ["Hardware / Repuestos", "HRD-01", "Fuente 500W 80+", "45000", "unidad"],
+        ["Hardware / Repuestos", "HRD-02", "Disco SSD 240GB", "55000", "unidad"],
+        ["Hardware / Repuestos", "HRD-03", "Memoria RAM 8GB DDR4", "32000", "unidad"],
+        ["Mantenimiento", "MNT-01", "Mantenimiento preventivo PC", "18000", "servicio"],
+        ["Mantenimiento", "MNT-02", "Plan mensual Pyme (10 equipos)", "120000", "mes"],
+    ]
+    CARPETA_DATOS.mkdir(parents=True, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
+        csv.writer(f).writerows(filas)
+    return ruta
+
+
+def exportar_csv(ruta, precios) -> int:
+    """Exporta la lista a CSV. Devuelve cantidad de ítems."""
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(CABECERAS)
+        for p in precios:
+            w.writerow([p["categoria"], p["codigo"], p["descripcion"], f"{p['precio']:.2f}", p["unidad"]])
+    return len(precios)
+
+
+def actualizar_porcentaje(db, categoria: str, pct: float) -> int:
+    """Aplica un porcentaje a una categoría (o a todas con '__todas__').
+    Devuelve cuántos precios se actualizaron."""
+    if categoria == "__todas__":
+        filas = db.precios_todos()
+    else:
+        filas = db.q("SELECT * FROM precios WHERE categoria = ?", categoria)
+    for p in filas:
+        nuevo = round(max(0.0, p["precio"] * (1 + pct / 100)), 2)
+        db.actualizar("precios", "id", p["id"], {"precio": nuevo})
+    return len(filas)

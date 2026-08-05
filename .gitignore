@@ -1,0 +1,24 @@
+# Datos de la app (base de datos real, respaldos, recibos, exportaciones)
+# OJO: esto es lo que genera cada taller al usarla. Nunca se sube al repo.
+data/
+
+# Cachés y bytecode de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Herramientas y SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Builds (futuro empaquetado)
+dist/
+build/
+*.spec

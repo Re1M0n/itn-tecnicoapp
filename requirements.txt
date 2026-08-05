@@ -1,0 +1,11 @@
+# ITN Tecnicoapp - requisitos de Python
+#
+# El núcleo de la app usa SOLO la biblioteca estándar de Python:
+# no hace falta instalar nada para correrla (python main.py).
+#
+# Dependencias opcionales:
+#
+#   openpyxl   -> permite importar listas de precios desde .xlsx (Excel).
+#                 Instalar con:  pip install openpyxl
+#
+# (La futura capa web agregará fastapi y uvicorn aquí.)
