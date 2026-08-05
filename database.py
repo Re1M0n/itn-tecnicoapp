@@ -406,6 +406,9 @@ class DB:
         self.conn.commit()
         with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(self.ruta, arcname="itn.db")
+            logo = self.ruta.parent / "logo.png"
+            if logo.is_file():
+                z.write(logo, arcname="logo.png")
         return destino
 
     def listar_backups(self):
@@ -417,6 +420,8 @@ class DB:
         tmp = self.ruta.with_suffix(".db.tmp")
         with zipfile.ZipFile(archivo) as z:
             tmp.write_bytes(z.read("itn.db"))
+            if "logo.png" in z.namelist():
+                (self.ruta.parent / "logo.png").write_bytes(z.read("logo.png"))
         shutil.move(str(tmp), str(self.ruta))
         self.__init__(self.ruta)
         self.dirty = False

@@ -188,6 +188,10 @@ async def _auth_http(request: Request, call_next):
         or p.startswith("/api/logout")
         or p.startswith("/api/config")
     )
+    # El logo es branding público (se muestra en el login), así que el GET
+    # queda abierto; el POST exige sesión (lo controla _acceso_ok abajo).
+    if p == "/api/logo" and request.method == "GET":
+        return await call_next(request)
     if not abiertas and not _acceso_ok(request):
         return JSONResponse(
             {"detalle": "Acceso restringido. Ingresá con tu usuario y clave."},
@@ -243,6 +247,42 @@ class SetupIn(BaseModel):
     tagline: str | None = None
     telefono: str | None = None
     clave: str = ""  # nueva clave (obligatoria en la primera configuración)
+
+
+@app.get("/api/logo")
+def api_logo():
+    """Sirve el logo del negocio (PNG) si existe."""
+    from config import _logo_ruta
+
+    ruta = _logo_ruta()
+    if ruta.is_file():
+        return FileResponse(ruta, media_type="image/png", headers={"Cache-Control": "no-cache"})
+    return JSONResponse({"detalle": "No hay logo"}, status_code=404)
+
+
+@app.post("/api/logo")
+def api_subir_logo(request: Request, archivo: UploadFile = File(...)):
+    """Sube el logo del negocio. Espera un PNG ya reescalado (256x256)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
+    datos = archivo.file.read()
+    if not datos:
+        raise HTTPException(400, "El archivo está vacío.")
+    if len(datos) > config_mod.LOGO_MAX_BYTES:
+        raise HTTPException(400, f"El logo supera los {config_mod.LOGO_MAX_BYTES // (1024 * 1024)} MB.")
+    # Validación liviana de PNG (firma 89 50 4E 47): el frontend ya reescaló.
+    if datos[:8] != b"\x89PNG\r\n\x1a\n":
+        raise HTTPException(400, "El logo debe ser un PNG (la app lo convierte al subirlo).")
+    config_mod.guardar_logo(datos)
+    return {"ok": True, "logo": True}
+
+
+@app.delete("/api/logo")
+def api_borrar_logo(request: Request):
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
+    config_mod.borrar_logo()
+    return {"ok": True, "logo": False}
 
 
 @app.get("/api/auth")

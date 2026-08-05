@@ -140,6 +140,13 @@ a:hover {
   letter-spacing: 0.04em;
   border-radius: 8px;
   flex-shrink: 0;
+  overflow: hidden;
+}
+.marca-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .marca-txt {
   font-family: var(--mono);

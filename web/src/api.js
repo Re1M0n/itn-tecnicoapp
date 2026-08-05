@@ -67,6 +67,8 @@ export const api = {
   login: (usuario, clave) => req("POST", "/login", { usuario, clave }),
   logout: () => req("POST", "/logout"),
   setup: (d) => req("POST", "/setup", d),
+  subirLogo: (fd) => req("POST", "/logo", fd),
+  borrarLogo: () => req("DELETE", "/logo"),
   resumen: () => req("GET", "/resumen"),
 
   // clientes
@@ -140,6 +142,13 @@ export function urlConToken(u) {
   if (sesion) return u + (u.includes("?") ? "&" : "?") + "sesion=" + encodeURIComponent(sesion);
   if (token) return u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
   return u;
+}
+
+// Logo del negocio (público). El cache-buster se fija una vez por sesión de
+// navegador: al subir/borrar un logo conviene recargar la página.
+const _logoTs = Date.now();
+export function urlLogo() {
+  return `/api/logo?v=${_logoTs}`;
 }
 
 export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);

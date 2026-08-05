@@ -42,6 +42,9 @@ La primera vez que inicies la app (CLI o web) vas a definir:
 2. **Nombre de tu negocio** (obligatorio) y **tagline** (opcional) — reemplazan
    al nombre de fábrica y salen en la interfaz, recibos, presupuestos y tickets.
 3. **Tel/WhatsApp** (opcional) — aparece en los tickets térmicos.
+4. **Logo** (opcional, solo web) — se ajusta solo a 256×256 (si no coincide
+   el tamaño, se escala manteniendo proporción) y se muestra en el login y
+   la barra lateral.
 
 Desde la **web**, al entrar con la clave por defecto te aparece la pantalla de
 primera configuración. Desde la **CLI**, te lo pregunta antes del menú.

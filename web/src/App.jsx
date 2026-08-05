@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, setSesion, setToken } from "./api.js";
+import { useEffect, useRef, useState } from "react";
+import { api, setSesion, setToken, urlLogo } from "./api.js";
 import { useRuta, navegar } from "./router.jsx";
 import { Toasts, toast } from "./components.jsx";
 import { Dashboard } from "./screens/dashboard.jsx";
@@ -14,11 +14,44 @@ import {
   List, X, Storefront, SignOut,
 } from "@phosphor-icons/react";
 
-function Marca({ nombre, tagline, compacto = false }) {
+// Reescala una imagen a 256x256 (manteniendo proporción, centrada sobre
+// fondo transparente) usando el canvas del navegador. Devuelve un PNG.
+function redimensionarLogo(archivo) {
+  return new Promise((resolver, rechazar) => {
+    const img = new Image();
+    img.onload = () => {
+      const T = 256;
+      const canvas = document.createElement("canvas");
+      canvas.width = T;
+      canvas.height = T;
+      const ctx = canvas.getContext("2d");
+      const escala = Math.min(T / img.width, T / img.height);
+      const w = Math.round(img.width * escala);
+      const h = Math.round(img.height * escala);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (T - w) / 2, (T - h) / 2, w, h);
+      canvas.toBlob((blob) => {
+        if (blob) resolver(blob);
+        else rechazar(new Error("No se pudo generar el logo."));
+      }, "image/png");
+    };
+    img.onerror = () => rechazar(new Error("No se pudo leer la imagen."));
+    img.src = URL.createObjectURL(archivo);
+  });
+}
+
+function LogoImg({ tam = "caja" }) {
+  return <img className={`marca-logo marca-logo-${tam}`} src={urlLogo()} alt="Logo del negocio" />;
+}
+
+function Marca({ nombre, tagline, config, compacto = false }) {
   const inicial = (nombre || "T").trim().slice(0, 3).toUpperCase() || "T";
   return (
     <span className="marca">
-      <span className="marca-caja">{inicial}</span>
+      <span className="marca-caja">
+        {config?.logo ? <LogoImg /> : inicial}
+      </span>
       <span>
         <span className="marca-txt">{(nombre || "Tecnicoapp").toUpperCase()}</span>
         {!compacto && (
@@ -59,7 +92,7 @@ function Login({ config, alEntrar }) {
       <form className="login-caja" onSubmit={entrar}>
         <section className="panel">
           <div className="panel-cab">
-            <Marca nombre={config.nombre} tagline={config.tagline} />
+            <Marca nombre={config.nombre} tagline={config.tagline} config={config} />
           </div>
           <div className="panel-cuerpo">
             <p className="dim" style={{ margin: 0, fontSize: 13 }}>
@@ -107,8 +140,40 @@ function Setup({ config, alCompletar }) {
   const [telefono, setTelefono] = useState("");
   const [clave, setClave] = useState("");
   const [clave2, setClave2] = useState("");
+  const [logo, setLogo] = useState(null); // blob reescalado pendiente de subir
+  const [logoPrev, setLogoPrev] = useState(null); // URL de preview
   const [err, setErr] = useState("");
   const [enviando, setEnviando] = useState(false);
+
+  const elegirLogo = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const blob = await redimensionarLogo(f);
+      setLogo(blob);
+      setLogoPrev(URL.createObjectURL(blob));
+    } catch (ex) {
+      setErr(ex.message);
+    }
+  };
+
+
+
+  const refLogo = useRef(null);
+
+  const quitarLogo = async () => {
+    // Si la instalación ya tenía un logo, borrarlo del servidor.
+    if (config.logo) {
+      try {
+        await api.borrarLogo();
+      } catch {
+        /* si falla, se limpia igual el preview */
+      }
+    }
+    setLogo(null);
+    setLogoPrev(null);
+    if (refLogo.current) refLogo.current.value = "";
+  };
 
   const guardar = async (e) => {
     e.preventDefault();
@@ -118,6 +183,11 @@ function Setup({ config, alCompletar }) {
     setEnviando(true);
     setErr("");
     try {
+      if (logo) {
+        const fd = new FormData();
+        fd.append("archivo", logo, "logo.png");
+        await api.subirLogo(fd);
+      }
       const r = await api.setup({
         nombre: nombre.trim(),
         tagline: tagline.trim(),
@@ -175,6 +245,44 @@ function Setup({ config, alCompletar }) {
                 placeholder="+54 11 6246-5566"
               />
             </label>
+            <label className="campo">
+              <span>Logo (opcional)</span>
+              <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+                {logoPrev ? (
+                  <img
+                    src={logoPrev}
+                    alt="Logo elegido"
+                    style={{
+                      width: 56, height: 56, borderRadius: 10,
+                      objectFit: "contain", background: "var(--bg2)",
+                      border: "1px solid var(--borde2)",
+                    }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      width: 56, height: 56, borderRadius: 10, display: "grid",
+                      placeItems: "center", background: "var(--bg2)",
+                      border: "1px solid var(--borde2)", color: "var(--dim2)",
+                      fontSize: 11, textAlign: "center",
+                    }}
+                  >
+                    (sin logo)
+                  </span>
+                )}
+                <div style={{ display: "grid", gap: 6, flex: 1 }}>
+                  <input ref={refLogo} type="file" accept="image/*" onChange={elegirLogo} />
+                  <span className="ayuda" style={{ fontSize: 11.5 }}>
+                    Se ajusta solo a 256×256. Si no coincide, se escala.
+                  </span>
+                  {(logoPrev || config.logo) && (
+                    <button className="btn btn-enlace" type="button" onClick={quitarLogo}>
+                      Quitar logo
+                    </button>
+                  )}
+                </div>
+              </div>
+            </label>
             <div style={{ borderTop: "1px solid var(--borde)", marginTop: 4, paddingTop: 12 }}>
               <p className="dim" style={{ margin: 0, fontSize: 13, marginBottom: 12 }}>
                 Cambiá la clave por defecto <span className="mono">$1234$</span> por una propia.
@@ -221,7 +329,9 @@ function Setup({ config, alCompletar }) {
 function Logo({ config, compacto = false }) {
   return (
     <div className="marca">
-      <span className="marca-caja">{(config.nombre || "T").slice(0, 3).toUpperCase()}</span>
+      <span className="marca-caja">
+        {config.logo ? <LogoImg /> : (config.nombre || "T").slice(0, 3).toUpperCase()}
+      </span>
       <span>
         <span className="marca-txt">{(config.nombre || "Tecnicoapp").toUpperCase()}</span>
         {!compacto && (
