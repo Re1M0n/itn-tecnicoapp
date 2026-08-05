@@ -115,6 +115,9 @@ casero, un NAS, un mini-PC o un VPS): Docker levanta la app en un contenedor,
 los datos quedan en un volumen persistente, y se administra con un par de
 comandos — o con **Portainer** si preferís interfaz gráfica.
 
+> ¿Querés dejarla **accesible desde internet** con tu propio dominio y HTTPS
+> (proxy inverso + Let's Encrypt)? Seguí la guía completa en **`DEPLOY.md`**.
+
 ### 1. Requisito: Docker
 
 - **Windows / Mac:** instalá Docker Desktop (https://www.docker.com/products/docker-desktop/).

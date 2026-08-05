@@ -34,3 +34,9 @@ backups/
 
 # Artefactos del servidor demo de desarrollo
 .freebuff_demo.*
+
+# Entornos con secretos (token de instalacion, claves de motor de BD)
+# OJO: si generaste un .env con ITN_TOKEN, nunca lo subas al repo.
+.env
+.env.*
+!.env.example
