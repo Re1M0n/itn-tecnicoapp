@@ -382,11 +382,11 @@ const NAV_INFERIOR = [
   { r: "/precios", l: "Precios", i: <Tag size={21} /> },
 ];
 
-function Salir() {
+function Salir({ i }) {
   return (
     <a
       className="nav-item"
-      style={{ marginTop: "auto" }}
+      style={{ marginTop: "auto", "--i": i }}
       onClick={async () => {
         try {
           await api.logout();
@@ -531,7 +531,10 @@ export default function App() {
           aria-label={drawer ? "Cerrar menú" : "Abrir menú"}
           aria-expanded={drawer}
         >
-          {drawer ? <X size={20} weight="bold" /> : <List size={20} weight="bold" />}
+          <span className="burger-iconos" aria-hidden="true">
+            <List className="burger-abrir" size={20} weight="bold" />
+            <X className="burger-cerrar" size={20} weight="bold" />
+          </span>
         </button>
       </div>
 
@@ -548,25 +551,33 @@ export default function App() {
             <X size={15} weight="bold" />
           </button>
         </div>
-        {SECCIONES.map((s) => (
-          <div key={s.grupo}>
-            <div className="nav-seccion">{s.grupo}</div>
-            {s.items.map((it) => (
-              <a
-                key={it.r}
-                className={`nav-item${activa(it.r) ? " activo" : ""}`}
-                onClick={() => ir(it.r)}
-              >
-                {it.i} {it.l}
-              </a>
-            ))}
-          </div>
-        ))}
-        <Salir />
+        {(() => {
+          let i = 0;
+          return SECCIONES.map((s) => (
+            <div key={s.grupo}>
+              <div className="nav-seccion" style={{ "--i": i++ }}>
+                {s.grupo}
+              </div>
+              {s.items.map((it) => (
+                <a
+                  key={it.r}
+                  className={`nav-item${activa(it.r) ? " activo" : ""}`}
+                  style={{ "--i": i++ }}
+                  onClick={() => ir(it.r)}
+                >
+                  {it.i} {it.l}
+                </a>
+              ))}
+            </div>
+          ));
+        })()}
+        <Salir i={13} />
       </aside>
 
       <main className="contenido">
-        {pantalla}
+        <div key={ruta} className="pantalla">
+          {pantalla}
+        </div>
         <footer className="pie">
           desarrollado por{" "}
           <a href="https://www.itn.com.ar" target="_blank" rel="noopener noreferrer">
