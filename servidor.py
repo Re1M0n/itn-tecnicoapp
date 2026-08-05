@@ -20,11 +20,14 @@ from __future__ import annotations
 import html
 import json
 import os
+import secrets
 import tempfile
+import time
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
+import config as config_mod
 import precios
 import servicios
 from database import CARPETA_DATOS, RUTA_DB, DB
@@ -39,6 +42,30 @@ DIST = CARPETA_APP / "web" / "dist"
 
 TOKEN = os.environ.get("ITN_TOKEN", "").strip()
 _hubo_cambios = False
+
+# Sesiones de login: token de sesión -> expiración (epoch). En memoria,
+# alcanza para una app de taller (al reiniciar el servidor se vuelve a entrar).
+SESIONES: dict[str, float] = {}
+_SESION_TTL = 30 * 24 * 3600  # 30 días
+
+
+def _crear_sesion() -> str:
+    t = secrets.token_urlsafe(32)
+    SESIONES[t] = time.time() + _SESION_TTL
+    return t
+
+
+def _sesion_valida(request: Request) -> bool:
+    t = request.headers.get("x-itn-sesion") or request.query_params.get("sesion")
+    if not t:
+        return False
+    exp = SESIONES.get(t)
+    if not exp:
+        return False
+    if exp < time.time():
+        SESIONES.pop(t, None)
+        return False
+    return True
 
 
 # ------------------------------------------------------------- modelos -----
@@ -122,6 +149,15 @@ def _token_valido(request: Request) -> bool:
     return request.query_params.get("token") == TOKEN
 
 
+def _acceso_ok(request: Request) -> bool:
+    """Entra si hay sesión de login válida, o el token de instalación (--token)."""
+    if _sesion_valida(request):
+        return True
+    if TOKEN and _token_valido(request):
+        return True
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
@@ -142,19 +178,21 @@ app = FastAPI(title="ITN Tecnicoapp API", lifespan=lifespan)
 
 @app.middleware("http")
 async def _auth_http(request: Request, call_next):
-    if TOKEN:
-        p = request.url.path
-        abiertas = (
-            p == "/"
-            or p == "/favicon.ico"
-            or p.startswith("/assets/")
-            or p.startswith("/api/auth")
+    p = request.url.path
+    abiertas = (
+        p == "/"
+        or p == "/favicon.ico"
+        or p.startswith("/assets/")
+        or p.startswith("/api/auth")
+        or p.startswith("/api/login")
+        or p.startswith("/api/logout")
+        or p.startswith("/api/config")
+    )
+    if not abiertas and not _acceso_ok(request):
+        return JSONResponse(
+            {"detalle": "Acceso restringido. Ingresá con tu usuario y clave."},
+            status_code=401,
         )
-        if not abiertas and not _token_valido(request):
-            return JSONResponse(
-                {"detalle": "Acceso restringido. Ingresá el token de esta instalación."},
-                status_code=401,
-            )
     return await call_next(request)
 
 
@@ -195,9 +233,68 @@ def _presupuesto_resumen(db: DB, p):
 
 
 # ---------------------------------------------------------------- rutas ----
+class LoginIn(BaseModel):
+    usuario: str
+    clave: str
+
+
+class SetupIn(BaseModel):
+    nombre: str = ""
+    tagline: str | None = None
+    telefono: str | None = None
+    clave: str = ""  # nueva clave (obligatoria en la primera configuración)
+
+
 @app.get("/api/auth")
-def api_auth():
-    return {"requiere_token": bool(TOKEN), "servicio": "ITN Tecnicoapp"}
+def api_auth(request: Request, db: DB = D):
+    """Estado de acceso: si hay sesión válida, y si falta el setup inicial."""
+    return {
+        "autenticado": _acceso_ok(request),
+        "requiere_token": bool(TOKEN),
+        "setup_pendiente": config_mod.setup_pendiente(db),
+        "config": config_mod.negocio(db),
+        "servicio": "Tecnicoapp",
+    }
+
+
+@app.get("/api/config")
+def api_config(db: DB = D):
+    """Público: nombre/tagline del negocio para la pantalla de login."""
+    return config_mod.negocio(db)
+
+
+@app.post("/api/login")
+def api_login(entrada: LoginIn, db: DB = D):
+    if not config_mod.verificar_login(db, entrada.usuario, entrada.clave):
+        raise HTTPException(401, "Usuario o clave incorrectos.")
+    return {
+        "ok": True,
+        "sesion": _crear_sesion(),
+        "setup_pendiente": config_mod.setup_pendiente(db),
+        "config": config_mod.negocio(db),
+    }
+
+
+@app.post("/api/logout")
+def api_logout(request: Request):
+    t = request.headers.get("x-itn-sesion") or request.query_params.get("sesion")
+    if t:
+        SESIONES.pop(t, None)
+    return {"ok": True}
+
+
+@app.post("/api/setup")
+def api_setup(entrada: SetupIn, request: Request, db: DB = D):
+    """Primera configuración: requiere login previo (clave por defecto)."""
+    if not _sesion_valida(request):
+        raise HTTPException(401, "Ingresá primero.")
+    pendiente = config_mod.setup_pendiente(db)
+    if not entrada.nombre.strip():
+        raise HTTPException(400, "El nombre del negocio es obligatorio.")
+    if pendiente and len(entrada.clave) < 4:
+        raise HTTPException(400, "Cambiá la clave por defecto por una propia (mínimo 4 caracteres).")
+    config_mod.guardar_setup(db, entrada.nombre, entrada.tagline, entrada.telefono, entrada.clave)
+    return {"ok": True, "config": config_mod.negocio(db)}
 
 
 @app.get("/api/resumen")
@@ -430,7 +527,9 @@ def api_whatsapp(oid: str, db: DB = D):
     c = db.cliente(o["cliente_id"])
     if not c or not c["telefono"]:
         raise HTTPException(400, "El cliente no tiene teléfono cargado.")
-    texto = servicios.mensaje_orden_listo(c["nombre"], oid, db.descripcion_equipo(o["equipo_id"]))
+    texto = servicios.mensaje_orden_listo(
+        c["nombre"], oid, db.descripcion_equipo(o["equipo_id"]), config_mod.negocio(db)["nombre"]
+    )
     return {"url": servicios.whatsapp_url(c["telefono"], texto), "mensaje": texto}
 
 
@@ -536,7 +635,7 @@ def api_whatsapp_presupuesto(pid: str, db: DB = D):
         raise HTTPException(400, "El cliente no tiene teléfono cargado.")
     total = db.total_presupuesto(pid)
     texto = servicios.mensaje_presupuesto_aprobado(
-        c["nombre"], pid, total, db.descripcion_equipo(p["equipo_id"])
+        c["nombre"], pid, total, db.descripcion_equipo(p["equipo_id"]), config_mod.negocio(db)["nombre"]
     )
     return {"url": servicios.whatsapp_url(c["telefono"], texto), "mensaje": texto}
 
@@ -816,6 +915,7 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
     items = db.orden_items(oid)
     total = db.total_orden(oid)
     equipo = _esc(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
+    neg = config_mod.negocio(db)
     filas = "".join(
         f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:26])}</td><td>{it['cantidad']}x</td>"
         f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
@@ -823,7 +923,7 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
     )
     cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
     return f"""<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · ITN</title>
+<html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · {_esc(neg['nombre'])}</title>
 <style>
   @page {{ size: 80mm auto; margin: 0; }}
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -846,8 +946,8 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
          border: 2px solid #000; background: #000; color: #fff; }}
   @media print {{ .btn {{ display: none; }} }}
 </style></head><body>
-  <div class="t">ITN</div>
-  <div class="c">Informatizá tu negocio<br>Tel/WhatsApp: +54 11 6246-5566</div>
+  <div class="t">{_esc(neg['nombre'])}</div>
+  <div class="c">{_esc(neg['tagline'])}<br>Tel/WhatsApp: {_esc(neg['telefono'])}</div>
   <div class="sep"></div>
   <table>
     <tr><td><b>{o['id']}</b></td><td class="r">{o['creado']}</td></tr>
@@ -867,7 +967,7 @@ def _ticket_orden_html(db: DB, oid: str) -> str:
     <tr class="saldo"><td>SALDO A ABONAR</td><td class="r">${max(0.0, total - o['adelanto']):.2f}</td></tr>
   </table>
   <div class="sep"></div>
-  <div class="c">Gracias por confiar en ITN.</div>
+  <div class="c">Gracias por confiar en {_esc(neg['nombre'])}.</div>
   <button class="btn" onclick="window.print()">IMPRIMIR TICKET</button>
   <script>setTimeout(function(){{ window.print(); }}, 450);</script>
 </body></html>"""
@@ -879,8 +979,9 @@ def _ticket_retiro_html(db: DB, rid: str) -> str:
     cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
     dir_txt = _esc(r["direccion"] or "—")
     detalle = _esc(r["descripcion"])
+    neg = config_mod.negocio(db)
     return f"""<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>{r['tipo']} {rid} · ITN</title>
+<html lang="es"><head><meta charset="utf-8"><title>{r['tipo']} {rid} · {_esc(neg['nombre'])}</title>
 <style>
   @page {{ size: 80mm auto; margin: 0; }}
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
@@ -900,8 +1001,8 @@ def _ticket_retiro_html(db: DB, rid: str) -> str:
          border: 2px solid #000; background: #000; color: #fff; }}
   @media print {{ .btn {{ display: none; }} }}
 </style></head><body>
-  <div class="t">ITN</div>
-  <div class="c">Informatizá tu negocio<br>Tel/WhatsApp: +54 11 6246-5566</div>
+  <div class="t">{_esc(neg['nombre'])}</div>
+  <div class="c">{_esc(neg['tagline'])}<br>Tel/WhatsApp: {_esc(neg['telefono'])}</div>
   <div class="sep"></div>
   <div class="c">
     <span class="tipo">{r['tipo'].upper()} DE EQUIPO</span><br>
@@ -915,7 +1016,7 @@ def _ticket_retiro_html(db: DB, rid: str) -> str:
   {f"<div class='big'>DETALLE</div><div>{detalle}</div>" if r["descripcion"] else ""}
   {f"<div>Orden: {r['orden_id']}</div>" if r["orden_id"] else ""}
   <div class="sep"></div>
-  <div class="c">Gracias por confiar en ITN.</div>
+  <div class="c">Gracias por confiar en {_esc(neg['nombre'])}.</div>
   <button class="btn" onclick="window.print()">IMPRIMIR TICKET</button>
   <script>setTimeout(function(){{ window.print(); }}, 450);</script>
 </body></html>"""
@@ -952,9 +1053,12 @@ def _spa(ruta: str):
     indice = DIST / "index.html"
     if indice.is_file():
         return FileResponse(indice)
+    db = DB()
+    neg = config_mod.negocio(db)
+    db.cerrar()
     return HTMLResponse(
-        """<body style="font-family:Consolas,monospace;background:#0a0e13;color:#d7e2ee;padding:40px">
-        <h2>ITN Tecnicoapp — capa web</h2>
+        f"""<body style="font-family:Consolas,monospace;background:#0a0e13;color:#d7e2ee;padding:40px">
+        <h2>{html.escape(neg['nombre'])} Tecnicoapp — capa web</h2>
         <p>La interfaz web no está compilada en <code>web/dist/</code>.</p>
         <p>Si tenés Node instalado: <code>cd web &amp;&amp; npm install &amp;&amp; npm run build</code></p>
         <p>Después volvé a entrar a esta página. La API está disponible en <code>/api</code>.</p>
@@ -968,12 +1072,18 @@ def iniciar(host: str = "0.0.0.0", puerto: int = 8080) -> None:
     """Levanta el servidor. Es lo que ejecuta `python main.py --web`."""
     import uvicorn
 
+    db = DB()
+    neg = config_mod.negocio(db)
+    pendiente = config_mod.setup_pendiente(db)
+    db.cerrar()
     print()
-    print("  ITN Tecnicoapp — modo web")
+    print(f"  {neg['nombre']} Tecnicoapp — modo web")
     print(f"  Local : http://localhost:{puerto}")
     print(f"  LAN   : http://<ip-de-esta-pc>:{puerto}")
     if TOKEN:
         print("  Token : activado (seguridad de acceso)")
+    if pendiente:
+        print("  Login : admin / $1234$  →  al entrar se pide cambiar la clave y el nombre")
     print("  Para salir: Ctrl+C")
     print()
     uvicorn.run(app, host=host, port=puerto, log_level="warning")

@@ -19,7 +19,7 @@ CARPETA_DATOS = Path(__file__).resolve().parent / "data"
 # (útil para tests y para instalaciones que guarden datos en otro lado).
 RUTA_DB = Path(os.environ.get("ITN_DB", str(CARPETA_DATOS / "itn.db")))
 
-TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios", "presupuestos", "presupuesto_items"]
+TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios", "presupuestos", "presupuesto_items", "config"]
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS clientes (
@@ -127,6 +127,11 @@ CREATE TABLE IF NOT EXISTS precios (
     stock INTEGER DEFAULT -1,
     proveedor TEXT DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS config (
+    clave TEXT PRIMARY KEY,
+    valor TEXT DEFAULT ''
+);
 """
 
 
@@ -206,6 +211,18 @@ class DB:
         self.conn.execute(f"DELETE FROM {tabla} WHERE {id_col} = ?", (id_val,))
         self.conn.commit()
         self.dirty = True
+
+    # ----------------------------------------------------------- config ----
+    def config_get(self, clave: str, default="") -> str:
+        f = self.uno("SELECT valor FROM config WHERE clave = ?", clave)
+        return f["valor"] if f and f["valor"] is not None else default
+
+    def config_set(self, clave: str, valor: str) -> None:
+        self.ejecutar(
+            "INSERT INTO config (clave, valor) VALUES (?, ?) "
+            "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+            clave, valor,
+        )
 
     def proximo_id(self, tabla: str, prefijo: str, ancho: int = 4) -> str:
         """Genera IDs tipo C-0001, ORD-0012, PR-003 según el máximo existente."""

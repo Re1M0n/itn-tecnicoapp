@@ -1,4 +1,4 @@
-# ITN Tecnicoapp
+# Tecnicoapp
 
 Gestión de taller para técnicos de PC, **gratis y de código abierto (FOSS)**.
 
@@ -33,6 +33,19 @@ python main.py --check    # autocontrol del sistema
 >
 > ¿Linux o Mac? En vez del `.bat`, corré `python3 main.py` en una terminal.
 
+### Primera configuración (login + tu negocio)
+
+La primera vez que inicies la app (CLI o web) vas a definir:
+
+1. **Clave de administrador** — la clave por defecto es **admin / `$1234$`**
+   y se te va a pedir que la cambies por una propia.
+2. **Nombre de tu negocio** (obligatorio) y **tagline** (opcional) — reemplazan
+   al nombre de fábrica y salen en la interfaz, recibos, presupuestos y tickets.
+3. **Tel/WhatsApp** (opcional) — aparece en los tickets térmicos.
+
+Desde la **web**, al entrar con la clave por defecto te aparece la pantalla de
+primera configuración. Desde la **CLI**, te lo pregunta antes del menú.
+
 ---
 
 ## Modo web (PC, celular, tablet, tickets en el lugar)
@@ -62,16 +75,18 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 | Otros equipos de la **misma red** | `http://IP-de-la-PC:8080` (mirá con `ipconfig`; aceptá el aviso del firewall) |
 | **Desde afuera** (sin VPN) | túnel — ver abajo |
 
-### 3. Proteger el acceso (recomendado)
+### 3. Acceso (login + token opcional)
 
-Por defecto la red local confía en quien entra. Si vas a exponerla por
-internet, activá un token:
+La web **siempre pide login** (usuario **admin** y la clave que definiste en
+la primera configuración). Si además vas a exponerla por internet, activá un
+token de instalación como llave maestra:
 
 ```bash
 python main.py --web --token MI-TOKEN-SECRETO
 ```
 
-La interfaz pedirá ese token al entrar (o `iniciar_web.bat` puede pasarlo).
+El login (usuario/clave) sigue funcionando igual; el token es una vía
+alternativa para acceso externo.
 
 ### 4. Desde internet sin VPN (Cloudflare Tunnel)
 

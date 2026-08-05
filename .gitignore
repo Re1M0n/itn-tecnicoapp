@@ -28,3 +28,6 @@ build/
 # El orden importa: la negación debe ir después de la regla raíz `dist/`.
 !web/dist/
 web/node_modules/
+
+# Respaldos junto a una base con ITN_DB propia
+backups/

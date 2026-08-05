@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, setToken, hayToken } from "./api.js";
+import { api, setSesion, setToken } from "./api.js";
 import { useRuta, navegar } from "./router.jsx";
 import { Toasts, toast } from "./components.jsx";
 import { Dashboard } from "./screens/dashboard.jsx";
@@ -11,22 +11,46 @@ import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
 import {
   SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
-  List, X,
+  List, X, Storefront, SignOut,
 } from "@phosphor-icons/react";
 
-function Login() {
-  const [v, setV] = useState("");
-  const [err, setErr] = useState(false);
+function Marca({ nombre, tagline, compacto = false }) {
+  const inicial = (nombre || "T").trim().slice(0, 3).toUpperCase() || "T";
+  return (
+    <span className="marca">
+      <span className="marca-caja">{inicial}</span>
+      <span>
+        <span className="marca-txt">{(nombre || "Tecnicoapp").toUpperCase()}</span>
+        {!compacto && (
+          <>
+            <br />
+            <span className="marca-sub">{tagline || "Gestión de taller"}</span>
+          </>
+        )}
+      </span>
+    </span>
+  );
+}
+
+function Login({ config, alEntrar }) {
+  const [u, setU] = useState("");
+  const [c, setC] = useState("");
+  const [err, setErr] = useState("");
+  const [enviando, setEnviando] = useState(false);
 
   const entrar = async (e) => {
     e.preventDefault();
-    setToken(v.trim());
+    if (!u.trim() || !c) return setErr("Ingresá usuario y clave.");
+    setEnviando(true);
+    setErr("");
     try {
-      await api.auth();
-      location.reload();
-    } catch {
-      setToken("");
-      setErr(true);
+      const r = await api.login(u.trim(), c);
+      setSesion(r.sesion);
+      alEntrar(r);
+    } catch (ex) {
+      setErr(ex.message);
+    } finally {
+      setEnviando(false);
     }
   };
 
@@ -35,43 +59,40 @@ function Login() {
       <form className="login-caja" onSubmit={entrar}>
         <section className="panel">
           <div className="panel-cab">
-            <span className="marca">
-              <span className="marca-caja">ITN</span>
-              <span>
-                <span className="marca-txt">TECNICOAPP</span>
-                <br />
-                <span className="marca-sub">Informatizá tu negocio</span>
-              </span>
-            </span>
+            <Marca nombre={config.nombre} tagline={config.tagline} />
           </div>
           <div className="panel-cuerpo">
             <p className="dim" style={{ margin: 0, fontSize: 13 }}>
-              Esta instalación está protegida. Ingresá el token que definió el
-              administrador (en <span className="mono">iniciar_web.bat</span> o el comando{" "}
-              <span className="mono">--token</span>).
+              Accedé con tu usuario y clave de administrador.
             </p>
-            <input
-              className="token-input"
-              autoFocus
-              type="password"
-              value={v}
-              onChange={(e) => {
-                setV(e.target.value);
-                setErr(false);
-              }}
-              placeholder="Token de acceso"
-              style={{
-                background: "var(--bg)",
-                border: `1px solid ${err ? "#f87171" : "var(--borde2)"}`,
-                color: "var(--texto)",
-                borderRadius: 8,
-                padding: "10px 12px",
-                fontSize: 15,
-              }}
-            />
-            {err && <span style={{ color: "#f87171", fontSize: 13 }}>Token incorrecto.</span>}
-            <button className="btn btn-primario" type="submit" style={{ justifyContent: "center" }}>
-              <Lock size={16} /> Entrar
+            <label className="campo">
+              <span>Usuario</span>
+              <input
+                autoFocus
+                value={u}
+                onChange={(e) => setU(e.target.value)}
+                placeholder="admin"
+                autoComplete="username"
+              />
+            </label>
+            <label className="campo">
+              <span>Clave</span>
+              <input
+                type="password"
+                value={c}
+                onChange={(e) => setC(e.target.value)}
+                placeholder="••••••"
+                autoComplete="current-password"
+              />
+            </label>
+            {err && <span style={{ color: "#f87171", fontSize: 13 }}>{err}</span>}
+            <button
+              className="btn btn-primario"
+              type="submit"
+              disabled={enviando}
+              style={{ justifyContent: "center" }}
+            >
+              <Lock size={16} /> {enviando ? "Entrando…" : "Entrar"}
             </button>
           </div>
         </section>
@@ -80,16 +101,133 @@ function Login() {
   );
 }
 
-function Logo({ compacto = false }) {
+function Setup({ config, alCompletar }) {
+  const [nombre, setNombre] = useState(config.nombre || "");
+  const [tagline, setTagline] = useState(config.tagline || "");
+  const [telefono, setTelefono] = useState("");
+  const [clave, setClave] = useState("");
+  const [clave2, setClave2] = useState("");
+  const [err, setErr] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  const guardar = async (e) => {
+    e.preventDefault();
+    if (!nombre.trim()) return setErr("El nombre del negocio es obligatorio.");
+    if (clave.length < 4) return setErr("Cambiá la clave por defecto por una propia (mínimo 4 caracteres).");
+    if (clave !== clave2) return setErr("Las claves no coinciden.");
+    setEnviando(true);
+    setErr("");
+    try {
+      const r = await api.setup({
+        nombre: nombre.trim(),
+        tagline: tagline.trim(),
+        telefono: telefono.trim(),
+        clave,
+      });
+      toast("Instalación configurada. ¡A trabajar!");
+      alCompletar(r.config);
+    } catch (ex) {
+      setErr(ex.message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <div className="login">
+      <form className="login-caja" onSubmit={guardar}>
+        <section className="panel">
+          <div className="panel-cab">
+            <span>
+              <span className="marca-txt" style={{ display: "block" }}>
+                PRIMERA CONFIGURACIÓN
+              </span>
+              <span className="marca-sub">Definí tu negocio y tu clave</span>
+            </span>
+          </div>
+          <div className="panel-cuerpo" style={{ display: "grid", gap: 12 }}>
+            <p className="dim" style={{ margin: 0, fontSize: 13 }}>
+              Bienvenido. Estos datos reemplazan al nombre de fábrica y salen en
+              la interfaz, los recibos y los tickets.
+            </p>
+            <label className="campo">
+              <span>Nombre del negocio *</span>
+              <input
+                autoFocus
+                value={nombre}
+                onChange={(e) => setNombre(e.target.value)}
+                placeholder="Ej: ITN"
+              />
+            </label>
+            <label className="campo">
+              <span>Tagline (opcional)</span>
+              <input
+                value={tagline}
+                onChange={(e) => setTagline(e.target.value)}
+                placeholder="Ej: Informatizá tu negocio"
+              />
+            </label>
+            <label className="campo">
+              <span>Tel/WhatsApp para tickets (opcional)</span>
+              <input
+                value={telefono}
+                onChange={(e) => setTelefono(e.target.value)}
+                placeholder="+54 11 6246-5566"
+              />
+            </label>
+            <div style={{ borderTop: "1px solid var(--borde)", marginTop: 4, paddingTop: 12 }}>
+              <p className="dim" style={{ margin: 0, fontSize: 13, marginBottom: 12 }}>
+                Cambiá la clave por defecto <span className="mono">$1234$</span> por una propia.
+              </p>
+              <div style={{ display: "grid", gap: 12 }}>
+                <label className="campo">
+                  <span>Nueva clave *</span>
+                  <input
+                    type="password"
+                    value={clave}
+                    onChange={(e) => setClave(e.target.value)}
+                    placeholder="Mínimo 4 caracteres"
+                    autoComplete="new-password"
+                  />
+                </label>
+                <label className="campo">
+                  <span>Repetí la clave *</span>
+                  <input
+                    type="password"
+                    value={clave2}
+                    onChange={(e) => setClave2(e.target.value)}
+                    placeholder="••••••"
+                    autoComplete="new-password"
+                  />
+                </label>
+              </div>
+            </div>
+            {err && <span style={{ color: "#f87171", fontSize: 13 }}>{err}</span>}
+            <button
+              className="btn btn-primario"
+              type="submit"
+              disabled={enviando}
+              style={{ justifyContent: "center" }}
+            >
+              <Storefront size={16} /> {enviando ? "Guardando…" : "Guardar configuración"}
+            </button>
+          </div>
+        </section>
+      </form>
+    </div>
+  );
+}
+
+function Logo({ config, compacto = false }) {
   return (
     <div className="marca">
-      <span className="marca-caja">ITN</span>
+      <span className="marca-caja">{(config.nombre || "T").slice(0, 3).toUpperCase()}</span>
       <span>
-        <span className="marca-txt">TECNICOAPP</span>
+        <span className="marca-txt">{(config.nombre || "Tecnicoapp").toUpperCase()}</span>
         {!compacto && (
           <>
             <br />
-            <span className="marca-sub">Informatizá tu negocio</span>
+            <span className="marca-sub">{config.tagline || "Gestión de taller"}</span>
           </>
         )}
       </span>
@@ -130,30 +268,56 @@ const NAV_INFERIOR = [
   { r: "/precios", l: "Precios", i: <Tag size={21} /> },
 ];
 
+function Salir() {
+  return (
+    <a
+      className="nav-item"
+      style={{ marginTop: "auto" }}
+      onClick={async () => {
+        try {
+          await api.logout();
+        } catch {
+          /* sin sesión */
+        }
+        setSesion("");
+        setToken("");
+        location.reload();
+      }}
+      title="Cerrar sesión"
+    >
+      <SignOut size={18} /> Salir
+    </a>
+  );
+}
+
 export default function App() {
   const ruta = useRuta();
   const [listo, setListo] = useState(false);
-  const [requiereToken, setRequiereToken] = useState(false);
+  const [autenticado, setAutenticado] = useState(false);
+  const [setupPendiente, setSetupPendiente] = useState(false);
+  const [config, setConfig] = useState({ nombre: "Tecnicoapp", tagline: "" });
   const [drawer, setDrawer] = useState(false);
 
   useEffect(() => {
     api
       .auth()
       .then((r) => {
-        setRequiereToken(r.requiere_token);
+        setConfig(r.config || config);
+        if (r.autenticado) {
+          setAutenticado(true);
+          setSetupPendiente(!!r.setup_pendiente);
+        }
         setListo(true);
       })
       .catch(() => {
-        // La API rechazó el token guardado: se limpia y se pide de nuevo.
-        if (hayToken()) {
-          setToken("");
-          location.reload();
-        } else {
-          setRequiereToken(true);
-          setListo(true);
-        }
+        setAutenticado(false);
+        setListo(true);
       });
   }, []);
+
+  useEffect(() => {
+    document.title = `${config.nombre || "Tecnicoapp"} · Tecnicoapp`;
+  }, [config.nombre]);
 
   useEffect(() => {
     setDrawer(false); // cerrar el drawer al navegar
@@ -167,7 +331,22 @@ export default function App() {
   }, [drawer]);
 
   if (!listo) return null;
-  if (requiereToken && !hayToken()) return <Login />;
+  if (!autenticado)
+    return <Login config={config} alEntrar={(r) => {
+      setConfig(r.config || config);
+      setAutenticado(true);
+      setSetupPendiente(!!r.setup_pendiente);
+    }} />;
+  if (setupPendiente)
+    return (
+      <Setup
+        config={config}
+        alCompletar={(cfg) => {
+          setConfig(cfg || config);
+          setSetupPendiente(false);
+        }}
+      />
+    );
 
   const activa = (r) => (r === "/" ? ruta === "/" : ruta.startsWith(r));
 
@@ -209,7 +388,7 @@ export default function App() {
   return (
     <div className="cuerpo">
       <aside className="lateral">
-        <Logo />
+        <Logo config={config} />
         {SECCIONES.map((s) => (
           <div key={s.grupo}>
             <div className="nav-seccion">{s.grupo}</div>
@@ -224,11 +403,12 @@ export default function App() {
             ))}
           </div>
         ))}
+        <Salir />
       </aside>
 
       {/* topbar móvil + hamburguesa */}
       <div className="topbar-movil">
-        <Logo compacto />
+        <Logo config={config} compacto />
         <button
           className={`btn-burger${drawer ? " abierto" : ""}`}
           onClick={() => setDrawer((v) => !v)}
@@ -247,7 +427,7 @@ export default function App() {
       />
       <aside className={`drawer${drawer ? " abierto" : ""}`} aria-hidden={!drawer}>
         <div className="drawer-cab">
-          <Logo compacto />
+          <Logo config={config} compacto />
           <button className="btn btn-mini" onClick={() => setDrawer(false)} aria-label="Cerrar menú">
             <X size={15} weight="bold" />
           </button>
@@ -266,6 +446,7 @@ export default function App() {
             ))}
           </div>
         ))}
+        <Salir />
       </aside>
 
       <main className="contenido">{pantalla}</main>

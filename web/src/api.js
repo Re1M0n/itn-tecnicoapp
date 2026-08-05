@@ -1,8 +1,20 @@
-// Cliente HTTP de la API de ITN Tecnicoapp.
-// Si la instalación exige token, se manda en el header X-ITN-Token
-// (y como ?token= en los enlaces directos a HTML, tipo tickets).
+// Cliente HTTP de la API de Tecnicoapp.
+// Login con usuario/clave: se guarda una sesión en localStorage y se manda
+// en el header X-ITN-Sesion (y como ?sesion= en enlaces directos a HTML).
+// El token de instalación (--token) sigue soportado como llave maestra.
 
+let sesion = localStorage.getItem("itn_sesion") || "";
 let token = localStorage.getItem("itn_token") || "";
+
+export function setSesion(s) {
+  sesion = s;
+  if (s) localStorage.setItem("itn_sesion", s);
+  else localStorage.removeItem("itn_sesion");
+}
+
+export function haySesion() {
+  return !!sesion;
+}
 
 export function setToken(t) {
   token = t;
@@ -29,10 +41,11 @@ async function req(method, ruta, cuerpo) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(cuerpo);
   }
+  if (sesion) headers["X-ITN-Sesion"] = sesion;
   if (token) headers["X-ITN-Token"] = token;
   const res = await fetch("/api" + ruta, { method, headers, body });
   if (res.status === 401) {
-    throw new ApiError(401, "Acceso restringido: ingresá el token de la instalación.");
+    throw new ApiError(401, "Acceso restringido: ingresá con tu usuario y clave.");
   }
   if (!res.ok) {
     let detalle = res.statusText;
@@ -51,6 +64,9 @@ async function req(method, ruta, cuerpo) {
 
 export const api = {
   auth: () => req("GET", "/auth"),
+  login: (usuario, clave) => req("POST", "/login", { usuario, clave }),
+  logout: () => req("POST", "/logout"),
+  setup: (d) => req("POST", "/setup", d),
   resumen: () => req("GET", "/resumen"),
 
   // clientes
@@ -118,9 +134,12 @@ export const api = {
 };
 
 // Enlaces a HTML servido por el backend (tickets, recibos, plantilla).
-// Abren en pestaña nueva; llevan el token como parámetro si hace falta.
+// Abren en pestaña nueva; llevan la sesión (o el token de instalación)
+// como parámetro si hace falta.
 export function urlConToken(u) {
-  return token ? u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : u;
+  if (sesion) return u + (u.includes("?") ? "&" : "?") + "sesion=" + encodeURIComponent(sesion);
+  if (token) return u + (u.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token);
+  return u;
 }
 
 export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);

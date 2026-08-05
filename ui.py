@@ -430,7 +430,7 @@ def pintar_estado(estado: str, mapa: dict) -> str:
 
 
 # ------------------------------------------------------------ banner ------
-def banner() -> None:
+def banner(nombre: str = "ITN", tagline: str = "Informatizá tu negocio") -> None:
     logo = [
         "██╗████████╗███╗   ██╗",
         "██║╚══██╔══╝████╗  ██║",
@@ -443,7 +443,7 @@ def banner() -> None:
         "Reparación · Retiro/Entrega",
         "Tickets · Domicilio · Remoto",
         "",
-        "Informatizá tu negocio",
+        tagline or "",
     ]
     w = 58
     lineas = []

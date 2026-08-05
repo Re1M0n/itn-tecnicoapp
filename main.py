@@ -52,6 +52,41 @@ def selfcheck() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _setup_cli(db) -> None:
+    """Primera configuración desde la CLI: nombre del negocio + clave admin."""
+    import config as config_mod
+    import getpass
+
+    print()
+    ui.aviso("Primera configuración: vamos a definir tu negocio y tu clave de acceso.")
+    nombre = ui.pedir("Nombre del negocio", default=config_mod.NOMBRE_DEFECTO)
+    tagline = ui.pedir("Tagline (opcional)", default="")
+    telefono = ui.pedir("Tel/WhatsApp para tickets (opcional)", default="")
+    print()
+    ui.aviso("Cambiá la clave por defecto ($1234$) por una propia (mínimo 4 caracteres).")
+    ocultar = sys.stdin.isatty()
+
+    def _leer_clave(texto: str) -> str:
+        if ocultar:
+            try:
+                return getpass.getpass(f"  {texto}: ")
+            except (EOFError, KeyboardInterrupt):
+                return ""
+        return ui.pedir(texto, required=False) or ""
+
+    while True:
+        c1 = _leer_clave("Nueva clave")
+        if len(c1) < 4:
+            ui.aviso("La clave debe tener al menos 4 caracteres.")
+            continue
+        c2 = _leer_clave("Repetí la clave")
+        if c1 == c2:
+            break
+        ui.aviso("Las claves no coinciden, probá de nuevo.")
+    config_mod.guardar_setup(db, nombre, tagline, telefono, c1)
+    ui.ok("Configuración guardada. ¡Bienvenido!")
+
+
 def main(argv=None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     ui.ensure_utf8()
@@ -91,13 +126,20 @@ def main(argv=None) -> None:
             seed.crear_demo(db)
             ui.ok("Datos de ejemplo cargados. ¡A probarla!")
 
+    import config as config_mod
+
+    if config_mod.setup_pendiente(db):
+        _setup_cli(db)
+
     from app import App
 
     try:
         App(db).run()
     except KeyboardInterrupt:
         print()
-        ui.ok("¡Hasta la próxima! ITN · Informatizá tu negocio")
+        neg = config_mod.negocio(db)
+        tagline = f" · {neg['tagline']}" if neg["tagline"] and neg["tagline"] != config_mod.TAGLINE_DEFECTO else ""
+        ui.ok(f"¡Hasta la próxima! {neg['nombre']}{tagline}")
     finally:
         if db.dirty:
             destino = db.hacer_backup()

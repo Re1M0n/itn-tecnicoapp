@@ -80,6 +80,11 @@ class App:
     def __init__(self, db: DB):
         self.db = db
 
+    def _negocio(self) -> dict:
+        import config as config_mod
+
+        return config_mod.negocio(self.db)
+
     # ------------------------------------------------------------ util -----
     def _titulo(self, t: str, sub=None) -> None:
         print(paint("▬" * 64, "dim"))
@@ -105,9 +110,10 @@ class App:
 
     # ====================================================== PRINCIPAL ======
     def run(self) -> None:
+        neg = self._negocio()
         while True:
             limpiar()
-            banner()
+            banner(neg["nombre"], neg["tagline"])
             box("Resumen del taller", reportes.resumen(self.db))
             print(paint(f"  {fecha_linda().upper()}", "dim"))
             op = elegir("Menú principal", [
@@ -123,7 +129,9 @@ class App:
             ], etiqueta_volver="Salir")
             if op is None:
                 print()
-                ok("¡Hasta la próxima! ITN · Informatizá tu negocio")
+                neg = self._negocio()
+                tag = f" · {neg['tagline']}" if neg["tagline"] else ""
+                ok(f"¡Hasta la próxima! {neg['nombre']}{tag}")
                 return
             limpiar()
             pantallas = {
@@ -699,10 +707,11 @@ class App:
         items = self.db.orden_items(oid)
         total = servicios.total_orden(self.db, oid)
         equipo_txt = self.db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
+        neg = self._negocio()
         lineas = [
-            paint("   ITN · INFORMATIZÁ TU NEGOCIO", "bold", "b_cyan"),
+            paint(f"   {neg['nombre'].upper()} · {neg['tagline'].upper()}", "bold", "b_cyan"),
             paint("   Reparación y servicios IT", "dim"),
-            paint("   Tel/WhatsApp: +54 11 6246-5566", "dim"),
+            paint(f"   Tel/WhatsApp: {neg['telefono']}", "dim"),
             "",
             f"   {o['id']}   ·   {o['creado']}",
             f"   Cliente: {c['nombre'] if c else '—'}    Tel: {c['telefono'] or '—'}",
@@ -719,7 +728,7 @@ class App:
         lineas.append(f"   {'ADELANTO':<18}{fmt_money(o['adelanto']):>14}")
         lineas.append(paint(f"   {'SALDO A ABONAR':<18}{fmt_money(max(0.0, total - o['adelanto'])):>14}", "bold", "b_yellow"))
         lineas.append("")
-        lineas.append(paint("   Gracias por confiar en ITN.", "dim"))
+        lineas.append(paint(f"   Gracias por confiar en {neg['nombre']}.", "dim"))
         box(None, lineas, ancho_min=64)
         op = elegir("Recibo", [
             ("Guardar como .txt", "txt"),
@@ -748,9 +757,9 @@ class App:
             return
         equipo_txt = self.db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
         if o["estado"] == "Listo":
-            msg = servicios.mensaje_orden_listo(c["nombre"], o["id"], equipo_txt)
+            msg = servicios.mensaje_orden_listo(c["nombre"], o["id"], equipo_txt, self._negocio()["nombre"])
         else:
-            msg = f"Hola {c['nombre']}, le escribimos de ITN por su orden {o['id']} ({o['problema'][:60]})."
+            msg = f"Hola {c['nombre']}, le escribimos de {self._negocio()['nombre']} por su orden {o['id']} ({o['problema'][:60]})."
         print()
         box("Mensaje a enviar", [paint(m, "b_cyan") for m in [msg]])
         if confirmar("¿Abrir WhatsApp con este mensaje?"):
@@ -1378,7 +1387,7 @@ class App:
 
     def _ayuda(self) -> None:
         limpiar()
-        self._titulo("AYUDA · ITN TECNICOAPP")
+        self._titulo(f"AYUDA · {self._negocio()['nombre'].upper()} TECNICOAPP")
         box("Comandos", [
             "  python main.py            → iniciar la app",
             "  python main.py --demo     → cargar datos de ejemplo",
@@ -1653,7 +1662,7 @@ class App:
         total = servicios.total_presupuesto(self.db, pid)
         equipo_txt = self.db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
         texto = servicios.mensaje_presupuesto_aprobado(
-            c["nombre"], pid, total, equipo_txt,
+            c["nombre"], pid, total, equipo_txt, self._negocio()["nombre"],
         )
         url = servicios.whatsapp_url(c["telefono"], texto)
         if confirmar("Abrir WhatsApp con el mensaje de aprobación?"):

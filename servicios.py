@@ -305,25 +305,28 @@ def convertir_presupuesto_en_orden(db: DB, pid: str) -> str | None:
     return oid
 
 
-def mensaje_presupuesto_aprobado(cliente_nombre: str, presupuesto_id: str, total: float, equipo_txt: str = "") -> str:
+def mensaje_presupuesto_aprobado(cliente_nombre: str, presupuesto_id: str, total: float, equipo_txt: str = "", negocio_nombre: str = "ITN") -> str:
     equipo = f" ({equipo_txt})" if equipo_txt and equipo_txt != "—" else ""
     return (
-        f"Hola {cliente_nombre}, le escribimos de ITN. Quedó aprobado el "
+        f"Hola {cliente_nombre}, le escribimos de {negocio_nombre}. Quedó aprobado el "
         f"presupuesto {presupuesto_id}{equipo} por ${total:,.2f}. "
         "Ya podemos arrancar con el trabajo. ¡Gracias! 🔧"
     )
 
 
 def _lineas_presupuesto(db: DB, pid: str) -> list:
+    import config as config_mod
+
     p = db.presupuesto(pid)
     c = db.cliente(p["cliente_id"])
     items = db.presupuesto_items(pid)
     total = db.total_presupuesto(pid)
     equipo = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
+    neg = config_mod.negocio(db)
     lineas = [
-        "   ITN · INFORMATIZÁ TU NEGOCIO",
+        f"   {neg['nombre'].upper()} · {neg['tagline'].upper()}",
         "   Reparación y servicios IT",
-        "   Tel/WhatsApp: +54 11 6246-5566",
+        f"   Tel/WhatsApp: {neg['telefono']}",
         "",
         f"   {p['id']}   ·   {p['creado']}",
         f"   Cliente: {c['nombre'] if c else '—'}    Tel: {c['telefono'] or '—'}",
@@ -341,24 +344,27 @@ def _lineas_presupuesto(db: DB, pid: str) -> list:
     lineas.append(f"   {'TOTAL DEL PRESUPUESTO':<22}${total:.2f}")
     lineas.append("")
     lineas.append(f"   Presupuesto válido por {p['validez_dias']} días.")
-    lineas.append("   Gracias por confiar en ITN.")
+    lineas.append(f"   Gracias por confiar en {neg['nombre']}.")
     return lineas
 
 
 def presupuesto_html(db: DB, pid: str) -> str:
     """Genera el presupuesto como HTML imprimible (se abre en el navegador)."""
+    import config as config_mod
+
     p = db.presupuesto(pid)
     c = db.cliente(p["cliente_id"])
     items = db.presupuesto_items(pid)
     total = db.total_presupuesto(pid)
     equipo = _esc_html(db.descripcion_equipo(p["equipo_id"])) if p["equipo_id"] else ""
+    neg = config_mod.negocio(db)
     filas = "".join(
         f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}</td><td>{it['cantidad']}</td>"
         f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
     return f"""<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>Presupuesto {p['id']} · ITN</title>
+<html lang="es"><head><meta charset="utf-8"><title>Presupuesto {p['id']} · {html.escape(neg['nombre'])}</title>
 <style>
   body {{ font-family: 'Segoe UI', Arial, sans-serif; margin: 40px; color: #1a1a1a; }}
   h1 {{ color: #0077cc; margin-bottom: 0; }}
@@ -371,8 +377,8 @@ def presupuesto_html(db: DB, pid: str) -> str:
              background: #0077cc; font-size: 0.85em; }}
   @media print {{ body {{ margin: 10mm; }} }}
 </style></head><body>
-  <h1>ITN · Informatizá tu negocio</h1>
-  <p class="muted">Reparación y servicios IT — Tel/WhatsApp: +54 11 6246-5566</p>
+  <h1>{html.escape(neg['nombre'])} · {html.escape(neg['tagline'])}</h1>
+  <p class="muted">Reparación y servicios IT — Tel/WhatsApp: {html.escape(neg['telefono'])}</p>
   <hr>
   <p><strong>{p['id']}</strong> &nbsp;·&nbsp; {p['creado']} &nbsp; <span class="estado">{_esc_html(p['estado'])}</span></p>
   <p><strong>Cliente:</strong> {_esc_html(c['nombre']) if c else '—'} &nbsp; <strong>Tel:</strong> {_esc_html(c['telefono'] or '—')}</p>
@@ -384,7 +390,7 @@ def presupuesto_html(db: DB, pid: str) -> str:
     {filas}
   </table>
   <p class="tot">TOTAL DEL PRESUPUESTO: ${total:.2f}</p>
-  <p class="muted">Presupuesto válido por {p['validez_dias']} días. Gracias por confiar en ITN.</p>
+  <p class="muted">Presupuesto válido por {p['validez_dias']} días. Gracias por confiar en {html.escape(neg['nombre'])}.</p>
 </body></html>"""
 
 
@@ -477,18 +483,18 @@ def whatsapp_url(telefono: str, texto: str) -> str:
     return f"https://wa.me/{tel}?text={urllib.parse.quote(texto)}"
 
 
-def mensaje_orden_listo(cliente_nombre: str, orden_id: str, equipo_txt: str = "") -> str:
+def mensaje_orden_listo(cliente_nombre: str, orden_id: str, equipo_txt: str = "", negocio_nombre: str = "ITN") -> str:
     equipo = f" ({equipo_txt})" if equipo_txt and equipo_txt != "—" else ""
     return (
-        f"Hola {cliente_nombre}, le escribimos de ITN. Su equipo{equipo} "
+        f"Hola {cliente_nombre}, le escribimos de {negocio_nombre}. Su equipo{equipo} "
         f"correspondiente a la orden {orden_id} ya está listo para retirar. "
         "¡Lo esperamos! 💻🔧"
     )
 
 
-def mensaje_retiro(cliente_nombre: str, tipo: str, direccion: str, descripcion: str = "") -> str:
+def mensaje_retiro(cliente_nombre: str, tipo: str, direccion: str, descripcion: str = "", negocio_nombre: str = "ITN") -> str:
     base = (
-        f"Hola {cliente_nombre}, le escribimos de ITN. "
+        f"Hola {cliente_nombre}, le escribimos de {negocio_nombre}. "
         f"Pasamos a {tipo.lower()} el equipo mañana"
         + (f" en {direccion}." if direccion else ".")
     )
@@ -501,15 +507,18 @@ def mensaje_retiro(cliente_nombre: str, tipo: str, direccion: str, descripcion: 
 
 
 def _lineas_recibo(db: DB, oid: str) -> list:
+    import config as config_mod
+
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
     total = total_orden(db, oid)
     equipo = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
+    neg = config_mod.negocio(db)
     lineas = [
-        "   ITN · INFORMATIZÁ TU NEGOCIO",
+        f"   {neg['nombre'].upper()} · {neg['tagline'].upper()}",
         "   Reparación y servicios IT",
-        "   Tel/WhatsApp: +54 11 6246-5566",
+        f"   Tel/WhatsApp: {neg['telefono']}",
         "",
         f"   {o['id']}   ·   {o['creado']}",
         f"   Cliente: {c['nombre'] if c else '—'}    Tel: {c['telefono'] or '—'}",
@@ -528,7 +537,7 @@ def _lineas_recibo(db: DB, oid: str) -> list:
     lineas.append(f"   {'ADELANTO':<18}${o['adelanto']:.2f}")
     lineas.append(f"   {'SALDO A ABONAR':<18}${max(0.0, total - o['adelanto']):.2f}")
     lineas.append("")
-    lineas.append("   Gracias por confiar en ITN.")
+    lineas.append(f"   Gracias por confiar en {neg['nombre']}.")
     return lineas
 
 
@@ -547,18 +556,22 @@ def _esc_html(t) -> str:
 
 def recibo_html(db: DB, oid: str) -> str:
     """Genera el recibo como HTML imprimible (se abre en el navegador)."""
+    import html as html_mod
+    import config as config_mod
+
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
     total = total_orden(db, oid)
     equipo = _esc_html(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
+    neg = config_mod.negocio(db)
     filas = "".join(
         f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}</td><td>{it['cantidad']}</td>"
         f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
     html = f"""<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>Recibo {oid} · ITN</title>
+<html lang="es"><head><meta charset="utf-8"><title>Recibo {oid} · {html_mod.escape(neg['nombre'])}</title>
 <style>
   body {{ font-family: 'Segoe UI', Arial, sans-serif; margin: 40px; color: #1a1a1a; }}
   h1 {{ color: #0077cc; margin-bottom: 0; }}
@@ -570,8 +583,8 @@ def recibo_html(db: DB, oid: str) -> str:
   .saldo {{ color: #b8860b; font-size: 1.2em; }}
   @media print {{ body {{ margin: 10mm; }} }}
 </style></head><body>
-  <h1>ITN · Informatizá tu negocio</h1>
-  <p class="muted">Reparación y servicios IT — Tel/WhatsApp: +54 11 6246-5566</p>
+  <h1>{html_mod.escape(neg['nombre'])} · {html_mod.escape(neg['tagline'])}</h1>
+  <p class="muted">Reparación y servicios IT — Tel/WhatsApp: {html_mod.escape(neg['telefono'])}</p>
   <hr>
   <p><strong>{o['id']}</strong> &nbsp;·&nbsp; {o['creado']}</p>
   <p><strong>Cliente:</strong> {_esc_html(c['nombre']) if c else '—'} &nbsp; <strong>Tel:</strong> {_esc_html(c['telefono'] or '—')}</p>
@@ -585,7 +598,7 @@ def recibo_html(db: DB, oid: str) -> str:
   <p class="tot">SUBTOTAL: ${total:.2f}</p>
   <p class="tot">ADELANTO: ${o['adelanto']:.2f}</p>
   <p class="tot saldo">SALDO A ABONAR: ${max(0.0, total - o['adelanto']):.2f}</p>
-  <p class="muted">Gracias por confiar en ITN.</p>
+  <p class="muted">Gracias por confiar en {html_mod.escape(neg['nombre'])}.</p>
 </body></html>"""
     return html
 
