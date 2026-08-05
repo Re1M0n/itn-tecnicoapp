@@ -137,6 +137,67 @@ El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
 
 ---
 
+## Deploy con Docker (motor de base de datos a elección)
+
+La app corre en un solo contenedor. **La base de datos queda a elección del
+usuario**: si ya tenés PostgreSQL, MySQL o MariaDB instalados podés usarlos;
+si no, SQLite (un solo archivo) lo maneja perfecto para decenas o cientos
+de clientes. El motor se elige con la variable `ITN_DB` (o `DATABASE_URL`).
+
+| Motor | Cómo se elige | ¿Servidor aparte? |
+|---|---|---|
+| **SQLite** (por defecto) | nada que hacer | No — un archivo en el volumen |
+| **PostgreSQL** | `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d` | Sí, incluido en el compose |
+| **MySQL / MariaDB** | `docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d` | Sí, incluido en el compose |
+
+### Con SQLite (lo más simple)
+
+```bash
+docker compose up -d --build
+# → http://localhost:8080
+```
+
+Un solo contenedor, un archivo de base en el volumen `tecnicoapp_data`.
+
+### Con PostgreSQL o MySQL/MariaDB
+
+```bash
+# PostgreSQL (cambiá POSTGRES_PASSWORD)
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+
+# MySQL / MariaDB (cambiá MYSQL_PASSWORD)
+docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+```
+
+El override levanta el motor, espera su healthcheck y apunta la app a su URL
+con la clave que definas (por defecto `cambiame`). Los datos del motor quedan
+en sus propios volúmenes (`pg_data` / `mysql_data`).
+
+### Si ya tenés un motor en otro servidor
+
+Sin tocar Docker, apuntá la app a tu motor:
+
+```bash
+ITN_DB="postgres://usuario:clave@host:5432/tecnicoapp" docker compose up -d --build
+# o
+DATABASE_URL="mysql://usuario:clave@host:3306/tecnicoapp" docker compose up -d --build
+```
+
+### Respaldos
+
+- **SQLite:** copiá el volumen o la carpeta `data/`. La app además respalda
+  sola al salir (`data/backups/`, conserva los últimos 10).
+- **PostgreSQL / MySQL:** la app usa `pg_dump` / `mysqldump` para los
+  respaldos automáticos (`.zip` descargable desde Datos).
+
+### Portainer
+
+Si administrás tus contenedores con **Portainer**, importá el archivo
+`docker-compose.yml` como *Stack* (y sumá el override del motor elegido):
+la UI de Portainer te muestra logs, healthcheck y los volúmenes.
+
+---
+
 ## Módulos
 
 | Módulo           | Qué hace                                                    |
@@ -183,6 +244,9 @@ argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 - Importar clientes desde CSV (como ya se hace con los precios).
 - Reportes en la web (ingresos por mes, trabajo pendiente, exportación CSV).
 - Docker + Cloudflare Tunnel listos para levantar con un comando.
+
+> Docker ya está listo (ver sección **Deploy con Docker**): el tunnel de
+> Cloudflare para exposición externa sigue pendiente.
 
 ## Contribuir
 

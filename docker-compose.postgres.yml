@@ -1,0 +1,37 @@
+# ==============================================================
+# ITN Tecnicoapp — override para usar PostgreSQL
+#
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+#
+# Cambiá la clave con POSTGRES_PASSWORD (env var) antes de levantar.
+# Ojo: la clave va dentro de la URL de conexión, así que no puede contener
+# los caracteres @ : / % (no se escapan). Si necesitás una clave rara, usá
+# una simple y configurala directo en el motor.
+# ==============================================================
+
+services:
+  tecnicoapp:
+    environment:
+      - ITN_DB=postgres://tecnico:${POSTGRES_PASSWORD:-cambiame}@db-postgres:5432/tecnicoapp
+    depends_on:
+      db-postgres:
+        condition: service_healthy
+
+  db-postgres:
+    image: postgres:16-alpine
+    container_name: tecnicoapp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tecnico
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambiame}
+      POSTGRES_DB: tecnicoapp
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tecnico -d tecnicoapp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pg_data:

@@ -932,7 +932,7 @@ def api_porcentaje(body: dict, db: DB = D):
 # -------------------------------------------------------------- respaldos ----
 @app.get("/api/respaldos")
 def api_respaldos():
-    carpeta = RUTA_DB.parent / "backups"
+    carpeta = CARPETA_DATOS / "backups"
     lista = []
     if carpeta.exists():
         for p in sorted(carpeta.glob("*.zip"), reverse=True):
@@ -953,7 +953,7 @@ def api_crear_respaldo():
 @app.post("/api/respaldos/restaurar")
 def api_restaurar(body: dict):
     nombre = Path((body or {}).get("archivo", "")).name
-    carpeta = RUTA_DB.parent / "backups"
+    carpeta = CARPETA_DATOS / "backups"
     archivo = carpeta / nombre
     if not archivo.is_file():
         raise HTTPException(404, "Respaldo no encontrado.")

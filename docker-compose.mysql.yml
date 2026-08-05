@@ -1,0 +1,38 @@
+# ==============================================================
+# ITN Tecnicoapp — override para usar MySQL / MariaDB
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+#
+# Cambiá la clave con MYSQL_PASSWORD (env var) antes de levantar.
+# Ojo: la clave va dentro de la URL de conexión, así que no puede contener
+# los caracteres @ : / % (no se escapan). Si necesitás una clave rara, usá
+# una simple y configurala directo en el motor.
+# ==============================================================
+
+services:
+  tecnicoapp:
+    environment:
+      - ITN_DB=mysql://tecnico:${MYSQL_PASSWORD:-cambiame}@db-mysql:3306/tecnicoapp
+    depends_on:
+      db-mysql:
+        condition: service_healthy
+
+  db-mysql:
+    image: mariadb:11
+    container_name: tecnicoapp-mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_USER: tecnico
+      MARIADB_PASSWORD: ${MYSQL_PASSWORD:-cambiame}
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-cambiame_root}
+      MARIADB_DATABASE: tecnicoapp
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mysql_data:

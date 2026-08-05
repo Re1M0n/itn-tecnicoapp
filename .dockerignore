@@ -1,0 +1,32 @@
+# Datos reales de instalación (nunca a la imagen)
+data/
+*.db
+*.db-wal
+*.db-shm
+backups/
+
+# Entornos virtuales y cachés
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Frontend: el build se hace DENTRO de Docker; no hace falta copiar
+# node_modules ni el dist local.
+web/node_modules/
+web/dist/
+
+# Git y herramientas
+.git/
+.github/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Artefactos del servidor demo / local
+.freebuff_demo.*
+iniciar.bat
+iniciar_web.bat

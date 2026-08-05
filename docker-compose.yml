@@ -1,0 +1,46 @@
+# ==============================================================
+# ITN Tecnicoapp — docker compose (motor a elección)
+#
+# SQLite (por defecto, lo más simple — un archivo en el volumen):
+#   docker compose up -d --build      → http://localhost:8080
+#
+# PostgreSQL (motor incluido en el compose):
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+#
+# MySQL / MariaDB:
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+#
+# Datos: SQLite y los respaldos viven en el volumen `tecnicoapp_data`
+# montado en /app/data. Para respaldar:
+#   docker run --rm -v tecnicoapp_data:/data -v $PWD:/backup \
+#     alpine tar czf /backup/tecnicoapp_data.tgz -C /data .
+# ==============================================================
+
+services:
+  tecnicoapp:
+    build: .
+    image: itn/tecnicoapp:latest
+    container_name: tecnicoapp
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Motor de base de datos. Vacío o ruta de archivo → SQLite.
+      # Los overrides (docker-compose.postgres.yml / .mysql.yml) cambian
+      # esta variable a la URL del motor elegido automáticamente.
+      - ITN_DB=/app/data/itn.db
+      - TZ=America/Argentina/Buenos_Aires
+      # Clave de instalación (opcional): si se define, todo el acceso
+      # externo requiere este token además del login (X-ITN-Token).
+      - ITN_TOKEN=${ITN_TOKEN:-}
+    volumes:
+      - tecnicoapp_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/auth', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  tecnicoapp_data:
