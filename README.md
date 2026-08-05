@@ -137,20 +137,27 @@ El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
 
 ---
 
-## Deploy con Docker (motor de base de datos a elección)
+## Motor de base de datos a elección
 
-La app corre en un solo contenedor. **La base de datos queda a elección del
-usuario**: si ya tenés PostgreSQL, MySQL o MariaDB instalados podés usarlos;
-si no, SQLite (un solo archivo) lo maneja perfecto para decenas o cientos
-de clientes. El motor se elige con la variable `ITN_DB` (o `DATABASE_URL`).
+**Regla general:** si no cambiás nada, la aplicación usa **SQLite**: un solo
+archivo local (`data/itn.db`) que no necesita instalar ningún motor ni
+servidor. Si preferís PostgreSQL, MySQL o MariaDB (ya sea porque ya lo tenés
+instalado o porque querés uno incluido en Docker), cambiás **una línea** en
+el archivo `docker-compose.yml` y listo.
 
-| Motor | Cómo se elige | ¿Servidor aparte? |
+La variable que decide el motor es **`ITN_DB`** (o su alias `DATABASE_URL`):
+
+| Valor de `ITN_DB` | Motor que usa | ¿Qué hay que instalar? |
 |---|---|---|
-| **SQLite** (por defecto) | nada que hacer | No — un archivo en el volumen |
-| **PostgreSQL** | `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d` | Sí, incluido en el compose |
-| **MySQL / MariaDB** | `docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d` | Sí, incluido en el compose |
+| (vacío) o una ruta como `/app/data/itn.db` | **SQLite** (por defecto) | Nada |
+| `postgres://usuario:clave@host:5432/tecnicoapp` | **PostgreSQL** | El motor (o usar el compose incluido) |
+| `mysql://usuario:clave@host:3306/tecnicoapp` | **MySQL / MariaDB** | El motor (o usar el compose incluido) |
 
-### Con SQLite (lo más simple)
+> La clave de conexión va dentro de la URL, así que no puede contener los
+> caracteres `@` `:` `/` `%` (no se escapan). Si necesitás una clave rara,
+> usá una simple y configurala directo en el motor.
+
+### Opción 1 — SQLite (por defecto, sin hacer nada)
 
 ```bash
 docker compose up -d --build
@@ -158,32 +165,76 @@ docker compose up -d --build
 ```
 
 Un solo contenedor, un archivo de base en el volumen `tecnicoapp_data`.
+Es la opción recomendada para la mayoría de los talleres: se respalda
+copiando la carpeta de datos.
 
-### Con PostgreSQL o MySQL/MariaDB
+### Opción 2 — PostgreSQL o MySQL incluidos por Docker (sin instalar nada)
+
+El repo trae dos archivos extra que levantan el motor junto con la app y la
+conectan automáticamente. **No tenés que tocar ningún archivo**: solo elegí
+el comando según el motor que quieras.
 
 ```bash
-# PostgreSQL (cambiá POSTGRES_PASSWORD)
+# PostgreSQL:
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
 
-# MySQL / MariaDB (cambiá MYSQL_PASSWORD)
+# MySQL / MariaDB:
 docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
 ```
 
-El override levanta el motor, espera su healthcheck y apunta la app a su URL
-con la clave que definas (por defecto `cambiame`). Los datos del motor quedan
-en sus propios volúmenes (`pg_data` / `mysql_data`).
+Los datos del motor quedan en sus propios volúmenes (`pg_data` /
+`mysql_data`). La clave por defecto es `cambiame`: cambiala antes de salir a
+producción con las variables `POSTGRES_PASSWORD` / `MYSQL_PASSWORD`
+(ver el archivo override correspondiente).
 
-### Si ya tenés un motor en otro servidor
+### Opción 3 — ya tenés tu propio motor (en esta PC, otra máquina o un host)
 
-Sin tocar Docker, apuntá la app a tu motor:
+Abrí el archivo **`docker-compose.yml`** con un editor de texto y buscá la
+línea del motor (dentro de `environment`):
 
-```bash
-ITN_DB="postgres://usuario:clave@host:5432/tecnicoapp" docker compose up -d --build
-# o
-DATABASE_URL="mysql://usuario:clave@host:3306/tecnicoapp" docker compose up -d --build
+```yaml
+      - ITN_DB=/app/data/itn.db      # ← esta línea
 ```
 
-### Respaldos
+**Cambiá** el valor `/app/data/itn.db` **por** tu URL de conexión, según el
+motor que uses:
+
+```yaml
+      - ITN_DB=postgres://usuario:clave@host:5432/tecnicoapp   # PostgreSQL
+      # o
+      - ITN_DB=mysql://usuario:clave@host:3306/tecnicoapp      # MySQL / MariaDB
+```
+
+Guardá el archivo y levantá la app:
+
+```bash
+docker compose up -d --build
+```
+
+> `host` es la dirección donde corre tu motor: `localhost` si está en la
+> misma máquina, o el nombre/IP del servidor de base de datos.
+
+### Sin Docker (instalación directa de Python)
+
+La misma regla aplica: no cambiás nada → SQLite. Para usar otro motor, definí
+la variable antes de arrancar:
+
+```bash
+# SQLite (default):
+python main.py --web
+
+# Con PostgreSQL:
+ITN_DB="postgres://usuario:clave@localhost:5432/tecnicoapp" python main.py --web
+
+# Con MySQL / MariaDB:
+DATABASE_URL="mysql://usuario:clave@localhost:3306/tecnicoapp" python main.py --web
+```
+
+Para PostgreSQL y MySQL la app necesita los drivers `psycopg` y `PyMySQL`,
+que vienen en `requirements.txt` (se instalan solos con
+`pip install -r requirements.txt`). SQLite no necesita ninguno.
+
+### Respaldos según el motor
 
 - **SQLite:** copiá el volumen o la carpeta `data/`. La app además respalda
   sola al salir (`data/backups/`, conserva los últimos 10).
@@ -193,8 +244,10 @@ DATABASE_URL="mysql://usuario:clave@host:3306/tecnicoapp" docker compose up -d -
 ### Portainer
 
 Si administrás tus contenedores con **Portainer**, importá el archivo
-`docker-compose.yml` como *Stack* (y sumá el override del motor elegido):
-la UI de Portainer te muestra logs, healthcheck y los volúmenes.
+`docker-compose.yml` como *Stack*. Para los motores incluidos, agregá el
+override del motor elegido como parte del stack (o pegá el contenido de
+`docker-compose.postgres.yml` / `docker-compose.mysql.yml` al final del
+archivo). La UI de Portainer te muestra logs, healthcheck y los volúmenes.
 
 ---
 
@@ -245,7 +298,7 @@ argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 - Reportes en la web (ingresos por mes, trabajo pendiente, exportación CSV).
 - Docker + Cloudflare Tunnel listos para levantar con un comando.
 
-> Docker ya está listo (ver sección **Deploy con Docker**): el tunnel de
+> Docker ya está listo (ver sección **Motor de base de datos a elección**): el tunnel de
 > Cloudflare para exposición externa sigue pendiente.
 
 ## Contribuir
