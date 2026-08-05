@@ -84,8 +84,14 @@ export function Precios() {
         sub={lista ? `${lista.length} ítems · ${cats.length} categorías` : "…"}
         acciones={
           <>
-            <a className="btn" href={urlPlantilla()} download>
-              <Download size={16} /> Plantilla
+            <a
+              className="btn"
+              href={urlPlantilla()}
+              download="plantilla_precios.csv"
+              onClick={() => toast("Plantilla generada con la lista actual.")}
+              title="CSV abrible con Excel: agregá filas y volvé a importar"
+            >
+              <Download size={16} /> Plantilla (Excel/CSV)
             </a>
             <button className="btn" onClick={() => setImportar(true)}>
               <Upload size={16} /> Importar

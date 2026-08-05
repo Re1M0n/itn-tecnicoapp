@@ -1066,13 +1066,16 @@ class App:
             elif op == "pct":
                 self._actualizar_porcentaje()
             elif op == "plantilla":
-                ruta = precios_mod.generar_plantilla()
+                ruta = precios_mod.generar_plantilla(self.db)
+                n = len(self.db.precios_todos())
+                ok(f"Plantilla actualizada con {n} ítem(s): {ruta}")
                 limpiar()
                 self._titulo("PLANTILLA DE IMPORTACIÓN", str(ruta))
                 if ruta.exists():
-                    print(paint("  Contenido de ejemplo:", "dim"))
-                    for linea in ruta.read_text(encoding="utf-8-sig").splitlines()[:10]:
+                    print(paint("  Contenido actual (podés agregar filas y volver a importar):", "dim"))
+                    for linea in ruta.read_text(encoding="utf-8-sig").splitlines()[:12]:
                         print("    " + linea)
+                    print(paint("    …", "dim"))
                 print()
                 print(paint("  Abrí el CSV con Excel, cambiá los precios, guardalo y después:"))
                 print(paint("  Lista de precios → IMPORTAR desde archivo → tu archivo.", "b_cyan"))
@@ -1312,9 +1315,9 @@ class App:
             "  La app hace un respaldo automático al salir si hubo cambios.",
         ])
         box("Importar precios", [
-            "  1. Menú Lista de precios → Generar plantilla (data/plantilla_precios.csv)",
-            "  2. Abrila con Excel, completá los precios, guardala.",
-            "  3. Lista de precios → IMPORTAR desde archivo → tu .csv.",
+            "  1. Lista de precios → Plantilla: genera data/plantilla_precios.csv",
+            "     con la lista actual (agregá o sacá filas en Excel).",
+            "  2. Lista de precios → IMPORTAR desde archivo → tu .csv/.xlsx.",
             "",
             "  ¿Tenés .xlsx? Instalá openpyxl una sola vez:  pip install openpyxl",
         ])

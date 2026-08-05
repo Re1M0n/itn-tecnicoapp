@@ -159,27 +159,48 @@ def aplicar(db, items: list, reemplazar: bool = False) -> None:
             db.insertar("precios", {"id": nid, **it})
 
 
-def generar_plantilla() -> Path:
-    """Crea data/plantilla_precios.csv (si no existe) y devuelve su ruta."""
+_ITEMS_DEMO = [
+    ["Diagnóstico", "DIA-01", "Diagnóstico y presupuesto", "15000", "servicio"],
+    ["Diagnóstico", "DIA-02", "Diagnóstico sin reparación", "0", "servicio"],
+    ["Limpieza", "LIM-01", "Limpieza interna + cambio de pasta térmica", "20000", "servicio"],
+    ["Software", "SW-01", "Formateo e instalación de Windows", "25000", "servicio"],
+    ["Software", "SW-02", "Instalación de programas (por hora)", "8000", "hora"],
+    ["Soporte remoto", "REM-01", "Soporte remoto (por hora)", "8000", "hora"],
+    ["Servicio a domicilio", "DOM-01", "Servicio a domicilio (visita)", "15000", "visita"],
+    ["Hardware / Repuestos", "HRD-01", "Fuente 500W 80+", "45000", "unidad"],
+    ["Hardware / Repuestos", "HRD-02", "Disco SSD 240GB", "55000", "unidad"],
+    ["Hardware / Repuestos", "HRD-03", "Memoria RAM 8GB DDR4", "32000", "unidad"],
+    ["Mantenimiento", "MNT-01", "Mantenimiento preventivo PC", "18000", "servicio"],
+    ["Mantenimiento", "MNT-02", "Plan mensual Pyme (10 equipos)", "120000", "mes"],
+]
+
+
+def generar_plantilla(db=None) -> Path:
+    """Crea (o actualiza) data/plantilla_precios.csv con la lista actual.
+
+    La plantilla siempre refleja los ítems de la base: si agregás o sacás
+    precios, la próxima descarga los incluye. Si la lista está vacía, escribe
+    los ítems de ejemplo para que el primer arranque tenga de dónde partir.
+    Devuelve la ruta del archivo.
+    """
     ruta = CARPETA_DATOS / "plantilla_precios.csv"
-    if ruta.exists():
-        return ruta
-    filas = [
-        CABECERAS,
-        ["Diagnóstico", "DIA-01", "Diagnóstico y presupuesto", "15000", "servicio"],
-        ["Diagnóstico", "DIA-02", "Diagnóstico sin reparación", "0", "servicio"],
-        ["Limpieza", "LIM-01", "Limpieza interna + cambio de pasta térmica", "20000", "servicio"],
-        ["Software", "SW-01", "Formateo e instalación de Windows", "25000", "servicio"],
-        ["Software", "SW-02", "Instalación de programas (por hora)", "8000", "hora"],
-        ["Soporte remoto", "REM-01", "Soporte remoto (por hora)", "8000", "hora"],
-        ["Servicio a domicilio", "DOM-01", "Servicio a domicilio (visita)", "15000", "visita"],
-        ["Hardware / Repuestos", "HRD-01", "Fuente 500W 80+", "45000", "unidad"],
-        ["Hardware / Repuestos", "HRD-02", "Disco SSD 240GB", "55000", "unidad"],
-        ["Hardware / Repuestos", "HRD-03", "Memoria RAM 8GB DDR4", "32000", "unidad"],
-        ["Mantenimiento", "MNT-01", "Mantenimiento preventivo PC", "18000", "servicio"],
-        ["Mantenimiento", "MNT-02", "Plan mensual Pyme (10 equipos)", "120000", "mes"],
-    ]
     CARPETA_DATOS.mkdir(parents=True, exist_ok=True)
+
+    if db is None:
+        precios_actuales = []
+    else:
+        precios_actuales = list(db.precios_todos())
+
+    if precios_actuales:
+        filas = [CABECERAS] + [
+            [p["categoria"], p["codigo"] or "", p["descripcion"],
+             f"{p['precio']:.2f}", p["unidad"] or "servicio"]
+            for p in precios_actuales
+        ]
+    else:
+        # Sin datos: plantilla inicial con ejemplos.
+        filas = [CABECERAS] + list(_ITEMS_DEMO)
+
     with open(ruta, "w", encoding="utf-8-sig", newline="") as f:
         csv.writer(f).writerows(filas)
     return ruta

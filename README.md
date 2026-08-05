@@ -128,9 +128,11 @@ El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
 
 ## Actualizar la lista de precios
 
-1. En la app: **Lista de precios → Generar plantilla** (crea `data/plantilla_precios.csv`).
-2. Abrila con Excel, cambiá los precios, guardala.
-3. **Lista de precios → IMPORTAR desde archivo** y elegí tu archivo.
+1. En la app: **Lista de precios → Plantilla (Excel/CSV)**. La plantilla se
+   genera con **la lista actual**: agregá o sacá filas en Excel y se reflejan
+   en la próxima descarga.
+2. Abrila con Excel, agregá los ítems nuevos (o cambiá precios) y guardala.
+3. **Lista de precios → Importar** y elegí tu archivo.
 
 Columnas (en cualquier orden, con o sin encabezado): `categoria, codigo,
 descripcion, precio, unidad`. Formatos: **.csv** (coma o punto y coma, como

@@ -697,8 +697,9 @@ def api_importar_precios(archivo: UploadFile = File(...), reemplazar: bool = Fal
 
 
 @app.get("/api/precios/plantilla")
-def api_plantilla():
-    ruta = precios.generar_plantilla()
+def api_plantilla(db: DB = D):
+    """Exporta la plantilla con la lista de precios actual (siempre fresca)."""
+    ruta = precios.generar_plantilla(db)
     return FileResponse(ruta, filename="plantilla_precios.csv", media_type="text/csv")
 
 

@@ -126,7 +126,7 @@ export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);
 export const urlPresupuesto = (id) => urlConToken(`/api/presupuestos/${id}/imprimir`);
 export const urlRecibo = (id) => urlConToken(`/api/ordenes/${id}/recibo`);
 export const urlTicketRetiro = (id) => urlConToken(`/api/retiros/${id}/ticket`);
-export const urlPlantilla = () => urlConToken("/api/precios/plantilla");
+export const urlPlantilla = () => urlConToken(`/api/precios/plantilla?v=${Date.now()}`);
 
 // ------------------------------------------------------------ utilidades ----
 export function dinero(n) {
