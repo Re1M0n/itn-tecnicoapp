@@ -559,7 +559,15 @@ export default function App() {
         <Salir />
       </aside>
 
-      <main className="contenido">{pantalla}</main>
+      <main className="contenido">
+        {pantalla}
+        <footer className="pie">
+          desarrollado por{" "}
+          <a href="https://www.itn.com.ar" target="_blank" rel="noopener noreferrer">
+            &lsquo;@Re1Mon&rsquo;
+          </a>
+        </footer>
+      </main>
 
       <nav className="nav-inferior" aria-label="Navegación principal">
         {NAV_INFERIOR.map((it) => (
