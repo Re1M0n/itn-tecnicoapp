@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, fechaLinda, parseMoney, urlRecibo, urlTicketOrden } from "../api.js";
-import { Badge, Campo, Cargando, Modal, Pagina, Panel, Vacio, toast } from "../components.jsx";
+import { Badge, Campo, Cargando, EquipoForm, Modal, Pagina, Panel, Vacio, toast } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import {
   Wrench, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, FileText, ClipboardText,
@@ -203,11 +203,24 @@ export function OrdenNueva({ clienteInicial = "" }) {
   const [selector, setSelector] = useState(false);
   const [manual, setManual] = useState({ descripcion: "", cantidad: 1, precio_unitario: "" });
   const [enviando, setEnviando] = useState(false);
+  const [equipoNuevo, setEquipoNuevo] = useState(false);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
     api.clientes().then(setClientes).catch((e) => toast(e.message, "error"));
+  }, []);
+
+  // Si la orden se abre con un cliente pre-seleccionado (desde su detalle),
+  // cargá los equipos de ese cliente desde el arranque.
+  useEffect(() => {
+    if (f.cliente_id) {
+      api
+        .cliente(f.cliente_id)
+        .then((d) => setEquipos(d.equipos || []))
+        .catch(() => setEquipos([]));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const elegirCliente = async (cid) => {
@@ -218,6 +231,25 @@ export function OrdenNueva({ clienteInicial = "" }) {
       setEquipos(d.equipos || []);
     } catch {
       setEquipos([]);
+    }
+  };
+
+  const crearEquipo = async (frm) => {
+    if (!f.cliente_id) return;
+    try {
+      const nuevo = await api.crearEquipo(f.cliente_id, frm);
+      // Refresco optimista: el equipo ya existe; el fetch completo después es
+      // por si el cliente tenía más equipos (no debe tumbar el cierre del modal).
+      setEquipos((prev) => (nuevo && !prev.some((e) => e.id === nuevo.id) ? [...prev, nuevo] : prev));
+      setF((prev) => ({ ...prev, equipo_id: nuevo?.id || "" }));
+      setEquipoNuevo(false);
+      toast("Equipo agregado.");
+      api
+        .cliente(f.cliente_id)
+        .then((d) => setEquipos(d.equipos || []))
+        .catch(() => {});
+    } catch (e) {
+      toast(e.message, "error");
     }
   };
 
@@ -290,14 +322,29 @@ export function OrdenNueva({ clienteInicial = "" }) {
               )}
             </Campo>
             <Campo etiqueta="Equipo">
-              <select value={f.equipo_id} onChange={set("equipo_id")} disabled={!f.cliente_id}>
-                <option value="">Sin equipo / no aplica</option>
-                {equipos.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.tipo} {e.marca} {e.modelo} ({e.id})
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: "flex", gap: 8 }}>
+                <select value={f.equipo_id} onChange={set("equipo_id")} disabled={!f.cliente_id} style={{ flex: 1 }}>
+                  <option value="">Sin equipo / no aplica</option>
+                  {equipos.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.tipo} {e.marca} {e.modelo} ({e.id})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn btn-mini"
+                  disabled={!f.cliente_id}
+                  onClick={() => setEquipoNuevo(true)}
+                  title="Agregar equipo a este cliente"
+                >
+                  <Plus size={14} weight="bold" /> Equipo
+                </button>
+              </div>
+              {f.cliente_id && equipos.length === 0 && (
+                <span className="ayuda">
+                  Este cliente no tiene equipos cargados. Agregá uno con «+ Equipo», o dejá "Sin equipo" para servicios remotos.
+                </span>
+              )}
             </Campo>
             <Campo etiqueta="Modalidad">
               <select value={f.modalidad} onChange={set("modalidad")}>
@@ -419,6 +466,11 @@ export function OrdenNueva({ clienteInicial = "" }) {
       </div>
 
       {selector && <SelectorPrecios onElegir={agregar} onCerrar={() => setSelector(false)} />}
+      {equipoNuevo && (
+        <Modal titulo="Nuevo equipo" onCerrar={() => setEquipoNuevo(false)}>
+          <EquipoForm inicial={null} onGuardar={crearEquipo} onCancelar={() => setEquipoNuevo(false)} />
+        </Modal>
+      )}
     </>
   );
 }

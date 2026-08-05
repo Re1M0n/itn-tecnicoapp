@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, fechaLinda } from "../api.js";
-import { Badge, Campo, Cargando, Modal, Pagina, Panel, Prioridad, Vacio, toast } from "../components.jsx";
+import { Badge, Campo, Cargando, EquipoForm, Modal, Pagina, Panel, Prioridad, Vacio, toast } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import { Users, Plus, MagnifyingGlass, PencilSimple, Trash, Monitor, Wrench, Ticket, Truck } from "@phosphor-icons/react";
 
@@ -163,60 +163,6 @@ export function ClientesLista() {
           <FormularioCliente onGuardar={crear} onCancelar={() => setModal(false)} />
         </Modal>
       )}
-    </>
-  );
-}
-
-function EquipoForm({ inicial, onGuardar, onCancelar }) {
-  const [f, setF] = useState({
-    tipo: inicial?.tipo || "PC de escritorio",
-    marca: inicial?.marca || "",
-    modelo: inicial?.modelo || "",
-    serial: inicial?.serial || "",
-    notas: inicial?.notas || "",
-  });
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const tipos = ["PC de escritorio", "Notebook", "All-in-One", "Impresora", "Servidor / Red", "Celular / Tablet", "CCTV", "POS", "Otro"];
-
-  const guardar = async () => {
-    try {
-      await onGuardar(f);
-    } catch (e) {
-      toast(e.message, "error");
-    }
-  };
-
-  return (
-    <>
-      <div className="rejilla">
-        <Campo etiqueta="Tipo">
-          <select value={f.tipo} onChange={set("tipo")}>
-            {tipos.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </Campo>
-        <Campo etiqueta="Marca">
-          <input value={f.marca} onChange={set("marca")} placeholder="HP, Lenovo…" />
-        </Campo>
-        <Campo etiqueta="Modelo">
-          <input value={f.modelo} onChange={set("modelo")} placeholder="ProDesk 400" />
-        </Campo>
-        <Campo etiqueta="N° de serie">
-          <input className="mono" value={f.serial} onChange={set("serial")} />
-        </Campo>
-        <Campo etiqueta="Notas" completo>
-          <textarea rows={2} value={f.notas} onChange={set("notas")} />
-        </Campo>
-      </div>
-      <div className="modal-pie" style={{ padding: 0, border: "none", marginTop: 4 }}>
-        <button className="btn" onClick={onCancelar}>
-          Cancelar
-        </button>
-        <button className="btn btn-primario" onClick={guardar}>
-          {inicial ? "Guardar" : "Agregar equipo"}
-        </button>
-      </div>
     </>
   );
 }
