@@ -133,6 +133,17 @@ export const api = {
   respaldos: () => req("GET", "/respaldos"),
   crearRespaldo: () => req("POST", "/respaldos"),
   restaurarRespaldo: (archivo) => req("POST", "/respaldos/restaurar", { archivo }),
+
+  // knowledge base
+  kb: (ruta = "") => req("GET", `/knowledge?ruta=${encodeURIComponent(ruta)}`),
+  kbCarpeta: (ruta, nombre) => req("POST", "/knowledge/carpeta", { ruta, nombre }),
+  kbSubir: (ruta, archivos) => {
+    const fd = new FormData();
+    for (const a of archivos) fd.append("archivos", a);
+    return req("POST", `/knowledge/archivo?ruta=${encodeURIComponent(ruta)}`, fd);
+  },
+  kbRenombrar: (ruta, nuevoNombre) => req("POST", "/knowledge/renombrar", { ruta, nuevo_nombre: nuevoNombre }),
+  kbBorrar: (ruta) => req("DELETE", `/knowledge?ruta=${encodeURIComponent(ruta)}`),
 };
 
 // Enlaces a HTML servido por el backend (tickets, recibos, plantilla).
@@ -150,6 +161,9 @@ const _logoTs = Date.now();
 export function urlLogo() {
   return `/api/logo?v=${_logoTs}`;
 }
+
+// Archivo de la knowledge base (requiere sesión): se abre en pestaña nueva.
+export const urlKb = (ruta) => urlConToken(`/api/knowledge/archivo?ruta=${encodeURIComponent(ruta)}`);
 
 export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);
 export const urlPresupuesto = (id) => urlConToken(`/api/presupuestos/${id}/imprimir`);

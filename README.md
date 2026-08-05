@@ -28,8 +28,9 @@ python main.py --demo     # carga datos de ejemplo para probar
 python main.py --check    # autocontrol del sistema
 ```
 
-> Los datos quedan en la carpeta `data/` de tu instalación. Cada taller tiene
-> los suyos: la app no usa ningún servidor externo.
+> Los datos quedan en la carpeta `data/` de tu instalación (incluida la
+> **Knowledge base** en `data/knowledge/`). Cada taller tiene los suyos: la
+> app no usa ningún servidor externo.
 >
 > ¿Linux o Mac? En vez del `.bat`, corré `python3 main.py` en una terminal.
 

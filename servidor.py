@@ -24,7 +24,7 @@ import secrets
 import tempfile
 import time
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import config as config_mod
@@ -941,6 +941,148 @@ def api_restaurar(body: dict):
     db.restaurar_backup(archivo)
     db.cerrar()
     return {"ok": True}
+
+
+# --------------------------------------------------- knowledge base ----
+CARPETA_KB = CARPETA_DATOS / "knowledge"
+_KB_MAX_ARCHIVO = 50 * 1024 * 1024  # 50 MB por archivo
+
+
+def _kb_ruta(ruta: str = "") -> Path:
+    """Resuelve una ruta relativa dentro de data/knowledge, sin escapes (..)."""
+    limpia = (ruta or "").replace("\\", "/").strip("/")
+    partes = [p for p in limpia.split("/") if p and p not in (".", "..")]
+    base = CARPETA_KB.resolve()
+    cand = (base.joinpath(*partes)).resolve() if partes else base
+    if not cand.is_relative_to(base):
+        raise HTTPException(400, "Ruta no válida.")
+    return cand
+
+
+def _kb_listar(ruta: str) -> dict:
+    d = _kb_ruta(ruta)
+    if not d.exists():
+        # La raíz se crea sola en la primera visita; una subcarpeta
+        # inexistente es un 404 real.
+        if not ruta:
+            d.mkdir(parents=True, exist_ok=True)
+        else:
+            raise HTTPException(404, "Carpeta no encontrada.")
+    if not d.is_dir():
+        raise HTTPException(400, "No es una carpeta.")
+    carpetas, archivos = [], []
+    for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
+        if p.name.startswith("."):
+            continue
+        rel = p.relative_to(CARPETA_KB).as_posix()
+        st = p.stat()
+        if p.is_dir():
+            carpetas.append({"nombre": p.name, "ruta": rel, "tipo": "carpeta"})
+        else:
+            archivos.append({
+                "nombre": p.name, "ruta": rel, "tipo": "archivo",
+                "ext": p.suffix.lower().lstrip("."), "kb": st.st_size // 1024,
+                "modificado": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            })
+    return {"ruta": (ruta or "").strip("/"), "carpetas": carpetas, "archivos": archivos}
+
+
+@app.get("/api/knowledge")
+def api_kb_listar(ruta: str = "", db: DB = D):
+    return _kb_listar(ruta)
+
+
+@app.post("/api/knowledge/carpeta")
+def api_kb_carpeta(body: dict, db: DB = D):
+    nombre = (body or {}).get("nombre", "").strip()
+    ruta = (body or {}).get("ruta", "") or ""
+    if not nombre or "/" in nombre or "\\" in nombre or nombre in (".", ".."):
+        raise HTTPException(400, "Nombre de carpeta inválido.")
+    destino = _kb_ruta(ruta) / nombre
+    if destino.exists():
+        raise HTTPException(400, "Ya existe una carpeta con ese nombre.")
+    destino.mkdir(parents=True, exist_ok=True)
+    return _kb_listar(ruta)
+
+
+@app.post("/api/knowledge/archivo")
+def api_kb_archivo(ruta: str = "", archivos: list[UploadFile] = File(...), db: DB = D):
+    destino = _kb_ruta(ruta)
+    # La raíz se crea sola en la primera subida (igual que en el listado);
+    # una subcarpeta inexistente es un error real.
+    if not destino.exists():
+        if not ruta:
+            destino.mkdir(parents=True, exist_ok=True)
+        else:
+            raise HTTPException(400, "Carpeta destino no válida.")
+    elif not destino.is_dir():
+        raise HTTPException(400, "Carpeta destino no válida.")
+    subidos = 0
+    rechazados = []
+    for a in archivos:
+        nombre = Path(a.filename or "archivo").name
+        if not nombre or nombre in (".", ".."):
+            rechazados.append(f"{nombre or '(sin nombre)'} (nombre no válido)")
+            continue
+        if nombre.startswith("."):
+            rechazados.append(f"{nombre} (archivos ocultos no se admiten)")
+            continue
+        if (destino / nombre).exists():
+            rechazados.append(f"{nombre} (ya existe; borralo primero para reemplazarlo)")
+            continue
+        datos = a.file.read()
+        if not datos:
+            rechazados.append(f"{nombre} (vacío)")
+            continue
+        if len(datos) > _KB_MAX_ARCHIVO:
+            rechazados.append(f"{nombre} (supera los 50 MB)")
+            continue
+        (destino / nombre).write_bytes(datos)
+        subidos += 1
+    if rechazados:
+        return {"subidos": subidos, "rechazados": rechazados}
+    if not subidos:
+        raise HTTPException(400, "No se subió ningún archivo.")
+    return _kb_listar(ruta)
+
+
+@app.get("/api/knowledge/archivo")
+def api_kb_ver(ruta: str = "", db: DB = D):
+    archivo = _kb_ruta(ruta)
+    if not archivo.is_file():
+        raise HTTPException(404, "Archivo no encontrado.")
+    return FileResponse(archivo, filename=archivo.name)
+
+
+@app.post("/api/knowledge/renombrar")
+def api_kb_renombrar(body: dict, db: DB = D):
+    origen = _kb_ruta((body or {}).get("ruta", ""))
+    nuevo = (body or {}).get("nuevo_nombre", "").strip()
+    if not origen.exists():
+        raise HTTPException(404, "No encontrado.")
+    if not nuevo or "/" in nuevo or "\\" in nuevo or nuevo in (".", ".."):
+        raise HTTPException(400, "Nombre inválido.")
+    destino = origen.parent / nuevo
+    if destino.exists():
+        raise HTTPException(400, "Ya existe algo con ese nombre.")
+    origen.rename(destino)
+    return _kb_listar(str(origen.parent.relative_to(CARPETA_KB)))
+
+
+@app.delete("/api/knowledge")
+def api_kb_borrar(ruta: str = "", db: DB = D):
+    p = _kb_ruta(ruta)
+    if not p.exists():
+        raise HTTPException(404, "No encontrado.")
+    if p == CARPETA_KB.resolve():
+        raise HTTPException(400, "No se puede borrar la raíz.")
+    if p.is_dir():
+        import shutil
+
+        shutil.rmtree(p)
+    else:
+        p.unlink()
+    return _kb_listar(str(p.parent.relative_to(CARPETA_KB)))
 
 
 # ------------------------------------------------------- tickets térmicos ----

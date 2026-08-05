@@ -9,9 +9,10 @@ import { PresupuestosLista, PresupuestoNueva, PresupuestoDetalle } from "./scree
 import { Tickets, Retiros } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
+import { Knowledge } from "./screens/knowledge.jsx";
 import {
   SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
-  List, X, Storefront, SignOut,
+  List, X, Storefront, SignOut, FolderSimple,
 } from "@phosphor-icons/react";
 
 // Reescala una imagen a 256x256 (manteniendo proporción, centrada sobre
@@ -366,7 +367,10 @@ const SECCIONES = [
   },
   {
     grupo: "Sistema",
-    items: [{ r: "/datos", l: "Datos", i: <Database size={18} /> }],
+    items: [
+      { r: "/knowledge", l: "Knowledge base", i: <FolderSimple size={18} /> },
+      { r: "/datos", l: "Datos", i: <Database size={18} /> },
+    ],
   },
 ];
 
@@ -484,6 +488,8 @@ export default function App() {
     pantalla = <Retiros />;
   } else if (ruta.startsWith("/precios")) {
     pantalla = <Precios />;
+  } else if (ruta.startsWith("/knowledge")) {
+    pantalla = <Knowledge />;
   } else if (ruta.startsWith("/datos")) {
     pantalla = <Datos />;
   } else {

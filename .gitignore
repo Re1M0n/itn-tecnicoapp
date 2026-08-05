@@ -31,3 +31,6 @@ web/node_modules/
 
 # Respaldos junto a una base con ITN_DB propia
 backups/
+
+# Artefactos del servidor demo de desarrollo
+.freebuff_demo.*
