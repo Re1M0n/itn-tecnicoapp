@@ -417,6 +417,12 @@ ESTILO_RETIRO = {
     "Completado": ("b_green",),
     "Cancelado": ("b_red", "dim"),
 }
+ESTILO_PRESUPUESTO = {
+    "Pendiente": ("b_cyan",),
+    "Aprobado": ("b_green",),
+    "Rechazado": ("b_red", "dim"),
+    "Vencido": ("b_yellow", "dim"),
+}
 
 
 def pintar_estado(estado: str, mapa: dict) -> str:

@@ -75,6 +75,16 @@ export const api = {
   adelanto: (id, valor) => req("POST", `/ordenes/${id}/adelanto`, { adelanto: valor }),
   whatsapp: (id) => req("GET", `/ordenes/${id}/whatsapp`),
 
+  // presupuestos
+  presupuestos: (estado = "abiertos") => req("GET", `/presupuestos?estado=${estado}`),
+  presupuesto: (id) => req("GET", `/presupuestos/${id}`),
+  crearPresupuesto: (d) => req("POST", "/presupuestos", d),
+  estadoPresupuesto: (id, nuevo) => req("POST", `/presupuestos/${id}/estado`, { nuevo }),
+  agregarItemPresupuesto: (id, d) => req("POST", `/presupuestos/${id}/items`, d),
+  quitarItemPresupuesto: (id, idx) => req("DELETE", `/presupuestos/${id}/items/${idx}`),
+  convertirPresupuesto: (id) => req("POST", `/presupuestos/${id}/convertir`),
+  whatsappPresupuesto: (id) => req("GET", `/presupuestos/${id}/whatsapp`),
+
   // tickets
   tickets: (estado = "abiertos") => req("GET", `/tickets?estado=${estado}`),
   crearTicket: (d) => req("POST", "/tickets", d),
@@ -113,6 +123,7 @@ export function urlConToken(u) {
 }
 
 export const urlTicketOrden = (id) => urlConToken(`/api/ordenes/${id}/ticket`);
+export const urlPresupuesto = (id) => urlConToken(`/api/presupuestos/${id}/imprimir`);
 export const urlRecibo = (id) => urlConToken(`/api/ordenes/${id}/recibo`);
 export const urlTicketRetiro = (id) => urlConToken(`/api/retiros/${id}/ticket`);
 export const urlPlantilla = () => urlConToken("/api/precios/plantilla");

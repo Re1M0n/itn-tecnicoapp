@@ -24,6 +24,7 @@ from model import (
     PRIORIDADES,
     TIPOS_CLIENTE,
     TIPOS_EQUIPO,
+    TRANSICIONES_PRESUPUESTO,
     ahora,
     fecha_linda,
     hoy_iso,
@@ -31,6 +32,7 @@ from model import (
 from ui import (
     ESTILO_EQUIPO,
     ESTILO_ORDEN,
+    ESTILO_PRESUPUESTO,
     ESTILO_PRIORIDAD,
     ESTILO_RETIRO,
     ESTILO_TICKET,
@@ -114,6 +116,7 @@ class App:
                 ("Órdenes de reparación", "ordenes"),
                 ("Retiros / Entregas", "retiros"),
                 ("Tickets · domicilio · remoto", "tickets"),
+                ("Presupuestos", "presupuestos"),
                 ("Lista de precios", "precios"),
                 ("Reportes", "reportes"),
                 ("Datos · respaldos · ayuda", "datos"),
@@ -129,6 +132,7 @@ class App:
                 "ordenes": self.pantalla_ordenes,
                 "retiros": self.pantalla_retiros,
                 "tickets": self.pantalla_tickets,
+                "presupuestos": self.pantalla_presupuestos,
                 "precios": self.pantalla_precios,
                 "reportes": self.pantalla_reportes,
                 "datos": self.pantalla_datos,
@@ -1321,6 +1325,257 @@ class App:
         pausa()
 
 
+    # ====================================================== PRESUPUESTOS ====
+    def pantalla_presupuestos(self) -> None:
+        while True:
+            limpiar()
+            self._titulo("PRESUPUESTOS")
+            op = elegir("Gestión de presupuestos", [
+                ("Presupuestos pendientes / aprobados", "abiertos"),
+                ("Todos los presupuestos", "todos"),
+                ("Nuevo presupuesto", "nuevo"),
+            ])
+            if op is None:
+                return
+            if op == "nuevo":
+                self._nuevo_presupuesto()
+            elif op == "abiertos":
+                self._listar_presupuestos(self.db.presupuestos_abiertos(),
+                                          titulo="Presupuestos abiertos")
+            else:
+                self._listar_presupuestos(self.db.presupuestos_todos(),
+                                          titulo="Todos los presupuestos")
+
+    def _listar_presupuestos(self, lista, titulo="Presupuestos") -> None:
+        filas = [
+            [p["id"], self.db.nombre_cliente(p["cliente_id"]), p["modalidad"],
+             pintar_estado(p["estado"], ESTILO_PRESUPUESTO),
+             fmt_money(self.db.total_presupuesto(p["id"])), p["creado"][5:16]]
+            for p in lista
+        ]
+        sel = ver_lista(["ID", "CLIENTE", "MODALIDAD", "ESTADO", "TOTAL", "FECHA"],
+                        filas, titulo=titulo)
+        if sel:
+            self._detalle_presupuesto(sel)
+
+    def _detalle_presupuesto(self, pid: str) -> None:
+        while True:
+            p = self.db.presupuesto(pid)
+            if not p:
+                return
+            limpiar()
+            self._titulo(f"PRESUPUESTO {p['id']}",
+                         f"{pintar_estado(p['estado'], ESTILO_PRESUPUESTO)} · {p['modalidad']}")
+            equipo_txt = self.db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else "—"
+            orden_link = f"{p['orden_id']} (ver en Órdenes)" if p["orden_id"] else "—"
+            box("Datos", [
+                fila_campo("Cliente", paint(self.db.nombre_cliente(p["cliente_id"]), "bold")),
+                fila_campo("Equipo", equipo_txt),
+                fila_campo("Estado", pintar_estado(p["estado"], ESTILO_PRESUPUESTO)),
+                fila_campo("Modalidad", p["modalidad"]),
+                fila_campo("Problema", p["problema"]),
+                fila_campo("Válido por", f"{p['validez_dias']} días"),
+                fila_campo("Orden vinculada", orden_link),
+                fila_campo("Creado", p["creado"]),
+            ])
+            self._mostrar_items_presupuesto(pid)
+            hist = self._historial(p)
+            if hist:
+                box("Historial", [paint("  " + h, "dim") for h in hist[-6:]])
+            acciones = [
+                ("Cambiar estado", "estado"),
+                ("Agregar / quitar ítem", "items"),
+                ("Ver / imprimir presupuesto", "imprimir"),
+                ("Avisar aprobación por WhatsApp", "whatsapp"),
+                ("Convertir en orden de reparación", "convertir"),
+                ("Eliminar presupuesto", "eliminar"),
+            ]
+            op = elegir("Acciones", acciones, columnas=2)
+            if op is None:
+                return
+            if op == "estado":
+                self._cambiar_estado_presupuesto(pid)
+            elif op == "items":
+                sub = elegir("Ítems", [("Agregar ítem", "a"), ("Quitar ítem", "q")])
+                if sub == "a":
+                    self._agregar_items_presupuesto(pid)
+                elif sub == "q":
+                    self._quitar_item_presupuesto(pid)
+            elif op == "imprimir":
+                self._imprimir_presupuesto(pid)
+            elif op == "whatsapp":
+                self._whatsapp_presupuesto(pid)
+            elif op == "convertir":
+                if p["estado"] != "Aprobado":
+                    aviso_final("El presupuesto debe estar «Aprobado» para convertirse en orden.")
+                    pausa()
+                    continue
+                if confirmar(f"¿Crear la orden de reparación a partir de {p['id']}?"):
+                    oid = servicios.convertir_presupuesto_en_orden(self.db, pid)
+                    if oid:
+                        ok(f"Presupuesto convertido: orden {oid} creada.")
+                        pausa()
+                        self._detalle_orden(oid)
+                        return
+            elif op == "eliminar":
+                if confirmar(f"¿Eliminar el presupuesto {p['id']} definitivamente?"):
+                    self.db.borrar("presupuesto_items", "presupuesto_id", pid)
+                    self.db.borrar("presupuestos", "id", pid)
+                    ok("Presupuesto eliminado.")
+                    pausa()
+                    return
+
+    def _cambiar_estado_presupuesto(self, pid: str) -> None:
+        p = self.db.presupuesto(pid)
+        if not p:
+            return
+        posibles = servicios.estados_posibles_presupuesto(self.db, pid)
+        if not posibles:
+            aviso_final(f"El estado «{p['estado']}» es final.")
+            pausa()
+            return
+        nuevo = elegir(f"Estado actual: {pintar_estado(p['estado'], ESTILO_PRESUPUESTO)}. ¿A cuál pasás?",
+                       [(x, x) for x in posibles])
+        if nuevo and servicios.cambiar_estado_presupuesto(self.db, pid, nuevo):
+            ok(f"Estado actualizado: {nuevo}")
+            if nuevo == "Aprobado":
+                aviso_registros("Presupuesto aprobado. ¡Podés convertirlo en orden desde el detalle!")
+            pausa()
+
+    def _nuevo_presupuesto(self) -> None:
+        limpiar()
+        self._titulo("NUEVO PRESUPUESTO")
+        cliente = self._elegir_cliente("Elegí el cliente del presupuesto")
+        if not cliente:
+            return
+        equipo = self._elegir_equipo_del_cliente(cliente["id"])
+        modalidad = elegir("Modalidad del servicio", [(m, m) for m in MODALIDADES])
+        if modalidad is None:
+            modalidad = "En taller"
+        problema = pedir("Problema / motivo del presupuesto", required=True)
+        if not problema:
+            aviso_cancelado()
+            return
+        validez = pedir_num("Validez del presupuesto (días)", default=30, minimo=1)
+        pid = servicios.crear_presupuesto(
+            self.db, cliente["id"], equipo["id"] if equipo else "",
+            modalidad, problema, validez or 30,
+        )
+        ok(f"Presupuesto {pid} creado.")
+        pausa()
+        self._agregar_items_presupuesto(pid)
+        self._detalle_presupuesto(pid)
+
+    def _agregar_items_presupuesto(self, pid: str) -> None:
+        while True:
+            limpiar()
+            self._titulo(f"ÍTEMS DE {pid}", "sumá los servicios o repuestos del presupuesto")
+            self._mostrar_items_presupuesto(pid)
+            op = elegir("Agregar", [
+                ("Elegir de la lista de precios", "precio"),
+                ("Cargar repuesto / ítem manual", "manual"),
+            ], etiqueta_volver="Terminar presupuesto")
+            if op is None:
+                return
+            if op == "precio":
+                if not self.db.precios_todos():
+                    aviso_registros("La lista de precios está vacía. Cargala en el menú Lista de precios.")
+                    pausa()
+                    continue
+                filas = [
+                    [p["id"], p["codigo"], p["descripcion"], p["categoria"],
+                     fmt_money(p["precio"])]
+                    for p in self.db.precios_todos()
+                ]
+                sel = ver_lista(["ID", "CÓD", "DESCRIPCIÓN", "CATEGORÍA", "PRECIO"],
+                                filas, titulo="Lista de precios", pagina_tam=10)
+                if not sel:
+                    continue
+                p = self.db.precio(sel)
+                cant = pedir_num("Cantidad", default=1, minimo=1)
+                if not cant:
+                    continue
+                tipo = "repuesto" if p["unidad"] in ("unidad", "mes") else "servicio"
+                servicios.agregar_item_presupuesto(
+                    self.db, pid, f"{p['descripcion']} ({p['codigo']})",
+                    cant, p["precio"], tipo,
+                )
+                ok("Ítem agregado.")
+            else:
+                desc = pedir("Descripción del ítem", required=True)
+                if not desc:
+                    continue
+                tipo = elegir("Tipo", [("Servicio", "servicio"), ("Repuesto / material", "repuesto")])
+                if tipo is None:
+                    tipo = "servicio"
+                precio = pedir_monto("Precio unitario")
+                cant = pedir_num("Cantidad", default=1, minimo=1)
+                if not cant:
+                    continue
+                servicios.agregar_item_presupuesto(self.db, pid, desc, cant, precio, tipo)
+                ok("Ítem agregado.")
+
+    def _mostrar_items_presupuesto(self, pid: str) -> None:
+        items = self.db.presupuesto_items(pid)
+        if items:
+            filas = [
+                [str(i), it["descripcion"], str(it["cantidad"]),
+                 fmt_money(it["precio_unitario"]),
+                 fmt_money(it["cantidad"] * it["precio_unitario"]), it["tipo"]]
+                for i, it in enumerate(items, 1)
+            ]
+            table(["#", "DESCRIPCIÓN", "CANT", "P.UNIT", "SUBTOTAL", "TIPO"], filas,
+                  alineacion=["r", "l", "r", "r", "r", "l"])
+        else:
+            print(paint("  (presupuesto vacío)", "dim"))
+        total = servicios.total_presupuesto(self.db, pid)
+        box("Total del presupuesto", [
+            f"  {paint('TOTAL', 'bold', 'b_yellow'):<26}"
+            f"{paint(fmt_money(total), 'bold', 'b_yellow')}",
+        ])
+
+    def _quitar_item_presupuesto(self, pid: str) -> None:
+        items = self.db.presupuesto_items(pid)
+        if not items:
+            aviso_registros("No hay ítems en este presupuesto.")
+            pausa()
+            return
+        filas = [
+            [str(i + 1), it["descripcion"], str(it["cantidad"]), fmt_money(it["precio_unitario"])]
+            for i, it in enumerate(items)
+        ]
+        table(["#", "DESCRIPCIÓN", "CANT", "P.UNIT"], filas)
+        n = pedir_num("Nº del ítem a quitar (0 = cancelar)", minimo=0, maximo=len(items))
+        if n:
+            if servicios.quitar_item_presupuesto(self.db, pid, n - 1):
+                ok("Ítem quitado.")
+                pausa()
+
+    def _imprimir_presupuesto(self, pid: str) -> None:
+        ruta = servicios.guardar_presupuesto_html(self.db, pid)
+        ok(f"Presupuesto guardado en {ruta}")
+        if confirmar("¿Abrirlo en el navegador para imprimir?"):
+            webbrowser.open(f"file://{ruta.replace(chr(92), '/')}")
+        pausa()
+
+    def _whatsapp_presupuesto(self, pid: str) -> None:
+        p = self.db.presupuesto(pid)
+        if not p:
+            return
+        c = self.db.cliente(p["cliente_id"])
+        if not c or not c["telefono"]:
+            aviso_registros("El cliente no tiene teléfono cargado.")
+            pausa()
+            return
+        total = servicios.total_presupuesto(self.db, pid)
+        equipo_txt = self.db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
+        texto = servicios.mensaje_presupuesto_aprobado(
+            c["nombre"], pid, total, equipo_txt,
+        )
+        url = servicios.whatsapp_url(c["telefono"], texto)
+        if confirmar("Abrir WhatsApp con el mensaje de aprobación?"):
+            webbrowser.open(url)
+        pausa()
 # ------------------------------------------------------------ util suelta --
 
 

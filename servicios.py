@@ -14,6 +14,7 @@ import urllib.parse
 from database import CARPETA_DATOS, DB
 from model import (
     TRANSICIONES_ORDEN,
+    TRANSICIONES_PRESUPUESTO,
     TRANSICIONES_RETIRO,
     TRANSICIONES_TICKET,
     ahora,
@@ -124,7 +125,211 @@ def saldo_orden(db: DB, oid: str) -> float:
     return total_orden(db, oid) - (o["adelanto"] if o else 0)
 
 
+# ======================================================== PRESUPUESTOS ====
+
+
+def crear_presupuesto(
+    db: DB,
+    cliente_id: str,
+    equipo_id: str = "",
+    modalidad: str = "En taller",
+    problema: str = "",
+    validez_dias: int = 30,
+    items: list | None = None,
+) -> str:
+    """Crea un presupuesto en estado 'Pendiente' y devuelve su id."""
+    pid = db.proximo_id("presupuestos", "PRE")
+    historial = [f"{ahora()} · Presupuesto creado — {modalidad}"]
+    db.insertar("presupuestos", {
+        "id": pid,
+        "cliente_id": cliente_id,
+        "equipo_id": equipo_id,
+        "modalidad": modalidad,
+        "estado": "Pendiente",
+        "problema": problema,
+        "validez_dias": max(1, int(validez_dias)),
+        "notas": "",
+        "orden_id": "",
+        "historial": json.dumps(historial, ensure_ascii=False),
+        "creado": ahora(),
+    })
+    if items:
+        db.guardar_items_presupuesto(pid, items)
+    return pid
+
+
+def total_presupuesto(db: DB, pid: str) -> float:
+    return db.total_presupuesto(pid)
+
+
+def agregar_item_presupuesto(db: DB, pid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str) -> None:
+    items = [dict(i) for i in db.presupuesto_items(pid)]
+    items.append({
+        "descripcion": descripcion,
+        "cantidad": cantidad,
+        "precio_unitario": precio_unitario,
+        "tipo": tipo,
+    })
+    db.guardar_items_presupuesto(pid, items)
+
+
+def quitar_item_presupuesto(db: DB, pid: str, indice: int) -> bool:
+    items = [dict(i) for i in db.presupuesto_items(pid)]
+    if 0 <= indice < len(items):
+        items.pop(indice)
+        db.guardar_items_presupuesto(pid, items)
+        return True
+    return False
+
+
+def estados_posibles_presupuesto(db: DB, pid: str) -> list:
+    p = db.presupuesto(pid)
+    if not p:
+        return []
+    return TRANSICIONES_PRESUPUESTO.get(p["estado"], [])
+
+
+def cambiar_estado_presupuesto(db: DB, pid: str, nuevo: str) -> bool:
+    """Cambia el estado validando la máquina de estados del presupuesto."""
+    p = db.presupuesto(pid)
+    if not p or nuevo not in TRANSICIONES_PRESUPUESTO.get(p["estado"], []):
+        return False
+    hist = json.loads(p["historial"] or "[]")
+    hist.append(f"{ahora()} · Estado → {nuevo}")
+    db.actualizar("presupuestos", "id", pid, {
+        "estado": nuevo,
+        "historial": json.dumps(hist, ensure_ascii=False),
+    })
+    return True
+
+
+def convertir_presupuesto_en_orden(db: DB, pid: str) -> str | None:
+    """Convierte un presupuesto aprobado en una orden de reparación.
+
+    La orden hereda cliente, equipo, modalidad, problema e ítems del
+    presupuesto. Devuelve el id de la orden, o None si no se puede.
+    """
+    p = db.presupuesto(pid)
+    if not p or p["estado"] != "Aprobado":
+        return None
+    if p["orden_id"]:
+        return p["orden_id"]  # ya convertido antes
+    items = [
+        {"descripcion": i["descripcion"], "cantidad": i["cantidad"],
+         "precio_unitario": i["precio_unitario"], "tipo": i["tipo"]}
+        for i in db.presupuesto_items(pid)
+    ]
+    if not items:
+        return None  # no se convierte un presupuesto vacío
+    oid = crear_orden(
+        db, p["cliente_id"], p["equipo_id"], p["modalidad"],
+        p["problema"], "", "", items,
+    )
+    # Deja constancia en el historial del presupuesto
+    hist = json.loads(p["historial"] or "[]")
+    hist.append(f"{ahora()} · Convertido en orden {oid}")
+    db.actualizar("presupuestos", "id", pid, {
+        "orden_id": oid,
+        "historial": json.dumps(hist, ensure_ascii=False),
+    })
+    return oid
+
+
+def mensaje_presupuesto_aprobado(cliente_nombre: str, presupuesto_id: str, total: float, equipo_txt: str = "") -> str:
+    equipo = f" ({equipo_txt})" if equipo_txt and equipo_txt != "—" else ""
+    return (
+        f"Hola {cliente_nombre}, le escribimos de ITN. Quedó aprobado el "
+        f"presupuesto {presupuesto_id}{equipo} por ${total:,.2f}. "
+        "Ya podemos arrancar con el trabajo. ¡Gracias! 🔧"
+    )
+
+
+def _lineas_presupuesto(db: DB, pid: str) -> list:
+    p = db.presupuesto(pid)
+    c = db.cliente(p["cliente_id"])
+    items = db.presupuesto_items(pid)
+    total = db.total_presupuesto(pid)
+    equipo = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
+    lineas = [
+        "   ITN · INFORMATIZÁ TU NEGOCIO",
+        "   Reparación y servicios IT",
+        "   Tel/WhatsApp: +54 11 6246-5566",
+        "",
+        f"   {p['id']}   ·   {p['creado']}",
+        f"   Cliente: {c['nombre'] if c else '—'}    Tel: {c['telefono'] or '—'}",
+    ]
+    if equipo:
+        lineas.append(f"   Equipo: {equipo}")
+    lineas.append(f"   Problema: {p['problema']}")
+    lineas.append(f"   Modalidad: {p['modalidad']}    Estado: {p['estado']}")
+    lineas.append("")
+    for i, it in enumerate(items, 1):
+        lineas.append(
+            f"   {i:>2}. {it['descripcion'][:44]:<44} x{it['cantidad']}  ${it['precio_unitario']:.2f}"
+        )
+    lineas.append("")
+    lineas.append(f"   {'TOTAL DEL PRESUPUESTO':<22}${total:.2f}")
+    lineas.append("")
+    lineas.append(f"   Presupuesto válido por {p['validez_dias']} días.")
+    lineas.append("   Gracias por confiar en ITN.")
+    return lineas
+
+
+def presupuesto_html(db: DB, pid: str) -> str:
+    """Genera el presupuesto como HTML imprimible (se abre en el navegador)."""
+    p = db.presupuesto(pid)
+    c = db.cliente(p["cliente_id"])
+    items = db.presupuesto_items(pid)
+    total = db.total_presupuesto(pid)
+    equipo = _esc_html(db.descripcion_equipo(p["equipo_id"])) if p["equipo_id"] else ""
+    filas = "".join(
+        f"<tr><td>{i}</td><td>{_esc_html(it['descripcion'])}</td><td>{it['cantidad']}</td>"
+        f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
+        for i, it in enumerate(items, 1)
+    )
+    return f"""<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Presupuesto {p['id']} · ITN</title>
+<style>
+  body {{ font-family: 'Segoe UI', Arial, sans-serif; margin: 40px; color: #1a1a1a; }}
+  h1 {{ color: #0077cc; margin-bottom: 0; }}
+  .muted {{ color: #666; }}
+  table {{ width: 100%; border-collapse: collapse; margin: 20px 0; }}
+  th, td {{ border: 1px solid #ccc; padding: 8px 10px; text-align: left; }}
+  th {{ background: #eef6fc; }}
+  .tot {{ text-align: right; font-weight: bold; }}
+  .estado {{ display: inline-block; padding: 2px 10px; border-radius: 10px; color: #fff;
+             background: #0077cc; font-size: 0.85em; }}
+  @media print {{ body {{ margin: 10mm; }} }}
+</style></head><body>
+  <h1>ITN · Informatizá tu negocio</h1>
+  <p class="muted">Reparación y servicios IT — Tel/WhatsApp: +54 11 6246-5566</p>
+  <hr>
+  <p><strong>{p['id']}</strong> &nbsp;·&nbsp; {p['creado']} &nbsp; <span class="estado">{_esc_html(p['estado'])}</span></p>
+  <p><strong>Cliente:</strong> {_esc_html(c['nombre']) if c else '—'} &nbsp; <strong>Tel:</strong> {_esc_html(c['telefono'] or '—')}</p>
+  {f"<p><strong>Equipo:</strong> {equipo}</p>" if equipo else ""}
+  <p><strong>Problema:</strong> {_esc_html(p['problema'])}</p>
+  <p><strong>Modalidad:</strong> {_esc_html(p['modalidad'])} &nbsp; <strong>Válido por:</strong> {p['validez_dias']} días</p>
+  <table>
+    <tr><th>#</th><th>Descripción</th><th>Cant</th><th>P. Unit</th><th>Subtotal</th></tr>
+    {filas}
+  </table>
+  <p class="tot">TOTAL DEL PRESUPUESTO: ${total:.2f}</p>
+  <p class="muted">Presupuesto válido por {p['validez_dias']} días. Gracias por confiar en ITN.</p>
+</body></html>"""
+
+
+def guardar_presupuesto_html(db: DB, pid: str) -> str:
+    """Guarda el presupuesto como HTML imprimible. Devuelve la ruta."""
+    html = presupuesto_html(db, pid)
+    carpeta = CARPETA_DATOS / "presupuestos"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    destino = carpeta / f"{pid}.html"
+    destino.write_text(html, encoding="utf-8")
+    return str(destino)
+
+
 # ============================================================ TICKETS =====
+
 
 
 def estados_posibles_ticket(db: DB, tid: str) -> list:

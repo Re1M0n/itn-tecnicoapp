@@ -118,6 +118,7 @@ El backend sirve `web/dist` ya compilado, así los colegas no necesitan Node.
 |------------------|-------------------------------------------------------------|
 | Clientes         | Listado, búsqueda, alta / edición / baja                     |
 | Equipos          | Equipos por cliente, estados (en taller, listo, etc.)        |
+| Presupuestos     | Cotización con ítems, aprobación y conversión en orden       |
 | Órdenes          | Presupuesto con ítems, estados, adelantos, recibo, WhatsApp  |
 | Retiros/Entregas | Agenda de retiro y entrega de equipos                       |
 | Tickets          | Soporte (remoto, teléfono, WhatsApp…), prioridades, sesión   |

@@ -20,6 +20,10 @@ const COLORES = {
   Pendiente: "ambar",
   "En camino": "cielo",
   Completado: "verde",
+  // presupuestos
+  Aprobado: "verde",
+  Rechazado: "rojo",
+  Vencido: "ambar",
   // equipos
   "En uso": "verde",
   "En taller": "ambar",

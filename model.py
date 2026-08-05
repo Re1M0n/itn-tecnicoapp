@@ -69,6 +69,15 @@ TRANSICIONES_RETIRO = {
     "Cancelado": [],
 }
 
+# ------------------------------------------------------- presupuestos ----
+ESTADOS_PRESUPUESTO = ["Pendiente", "Aprobado", "Rechazado", "Vencido"]
+TRANSICIONES_PRESUPUESTO = {
+    "Pendiente": ["Aprobado", "Rechazado", "Vencido"],
+    "Aprobado": [],
+    "Rechazado": [],
+    "Vencido": [],
+}
+
 # --------------------------------------------------------------- precios ----
 CATEGORIAS_PRECIO = [
     "Diagnóstico",

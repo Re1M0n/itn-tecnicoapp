@@ -5,11 +5,13 @@ import { Toasts, toast } from "./components.jsx";
 import { Dashboard } from "./screens/dashboard.jsx";
 import { ClientesLista, ClienteDetalle } from "./screens/clientes.jsx";
 import { OrdenesLista, OrdenNueva, OrdenDetalle } from "./screens/ordenes.jsx";
+import { PresupuestosLista, PresupuestoNueva, PresupuestoDetalle } from "./screens/presupuestos.jsx";
 import { Tickets, Retiros } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
 import {
-  SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock,
+  SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
+  List, X,
 } from "@phosphor-icons/react";
 
 function Login() {
@@ -78,33 +80,67 @@ function Login() {
   );
 }
 
-function Logo() {
+function Logo({ compacto = false }) {
   return (
     <div className="marca">
       <span className="marca-caja">ITN</span>
       <span>
         <span className="marca-txt">TECNICOAPP</span>
-        <br />
-        <span className="marca-sub">Informatizá tu negocio</span>
+        {!compacto && (
+          <>
+            <br />
+            <span className="marca-sub">Informatizá tu negocio</span>
+          </>
+        )}
       </span>
     </div>
   );
 }
 
+// Fuente única de la navegación completa (lateral desktop + drawer móvil).
+const SECCIONES = [
+  {
+    grupo: "Operación",
+    items: [
+      { r: "/", l: "Panel", i: <SquaresFour size={18} /> },
+      { r: "/ordenes", l: "Órdenes", i: <Wrench size={18} /> },
+      { r: "/retiros", l: "Retiros / Entregas", i: <Truck size={18} /> },
+      { r: "/tickets", l: "Tickets · Domicilio · Remoto", i: <Ticket size={18} /> },
+    ],
+  },
+  {
+    grupo: "Comercial",
+    items: [
+      { r: "/presupuestos", l: "Presupuestos", i: <Receipt size={18} /> },
+      { r: "/clientes", l: "Clientes", i: <Users size={18} /> },
+      { r: "/precios", l: "Precios", i: <Tag size={18} /> },
+    ],
+  },
+  {
+    grupo: "Sistema",
+    items: [{ r: "/datos", l: "Datos", i: <Database size={18} /> }],
+  },
+];
+
+// Barra inferior móvil: solo lo frecuente; el resto vive en la hamburguesa.
+const NAV_INFERIOR = [
+  { r: "/", l: "Panel", i: <SquaresFour size={21} /> },
+  { r: "/clientes", l: "Clientes", i: <Users size={21} /> },
+  { r: "/ordenes", l: "Órdenes", i: <Wrench size={21} /> },
+  { r: "/precios", l: "Precios", i: <Tag size={21} /> },
+];
+
 export default function App() {
   const ruta = useRuta();
   const [listo, setListo] = useState(false);
   const [requiereToken, setRequiereToken] = useState(false);
+  const [drawer, setDrawer] = useState(false);
 
   useEffect(() => {
     api
       .auth()
       .then((r) => {
         setRequiereToken(r.requiere_token);
-        if (r.requiere_token && !hayToken()) {
-          setListo(true);
-          return;
-        }
         setListo(true);
       })
       .catch(() => {
@@ -119,24 +155,19 @@ export default function App() {
       });
   }, []);
 
+  useEffect(() => {
+    setDrawer(false); // cerrar el drawer al navegar
+  }, [ruta]);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const fn = (e) => e.key === "Escape" && setDrawer(false);
+    window.addEventListener("keydown", fn);
+    return () => window.removeEventListener("keydown", fn);
+  }, [drawer]);
+
   if (!listo) return null;
   if (requiereToken && !hayToken()) return <Login />;
-
-  const secciones = [
-    { grupo: "Operación", items: [
-      { r: "/", l: "Panel", i: <SquaresFour size={18} /> },
-      { r: "/ordenes", l: "Órdenes", i: <Wrench size={18} /> },
-      { r: "/tickets", l: "Tickets", i: <Ticket size={18} /> },
-      { r: "/retiros", l: "Retiros", i: <Truck size={18} /> },
-    ]},
-    { grupo: "Gestión", items: [
-      { r: "/clientes", l: "Clientes", i: <Users size={18} /> },
-      { r: "/precios", l: "Precios", i: <Tag size={18} /> },
-    ]},
-    { grupo: "Sistema", items: [
-      { r: "/datos", l: "Datos", i: <Database size={18} /> },
-    ]},
-  ];
 
   const activa = (r) => (r === "/" ? ruta === "/" : ruta.startsWith(r));
 
@@ -152,6 +183,12 @@ export default function App() {
     pantalla = <OrdenDetalle id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/ordenes")) {
     pantalla = <OrdenesLista />;
+  } else if (ruta.startsWith("/presupuestos/nueva")) {
+    pantalla = <PresupuestoNueva />;
+  } else if (ruta.startsWith("/presupuestos/")) {
+    pantalla = <PresupuestoDetalle id={ruta.split("/")[2]} />;
+  } else if (ruta.startsWith("/presupuestos")) {
+    pantalla = <PresupuestosLista />;
   } else if (ruta.startsWith("/tickets")) {
     pantalla = <Tickets />;
   } else if (ruta.startsWith("/retiros")) {
@@ -164,19 +201,16 @@ export default function App() {
     pantalla = <Dashboard />;
   }
 
-  const navInferior = [
-    { r: "/", l: "Panel", i: <SquaresFour size={21} /> },
-    { r: "/ordenes", l: "Órdenes", i: <Wrench size={21} /> },
-    { r: "/tickets", l: "Tickets", i: <Ticket size={21} /> },
-    { r: "/retiros", l: "Retiros", i: <Truck size={21} /> },
-    { r: "/precios", l: "Precios", i: <Tag size={21} /> },
-  ];
+  const ir = (r) => {
+    navegar(r);
+    setDrawer(false);
+  };
 
   return (
     <div className="cuerpo">
       <aside className="lateral">
         <Logo />
-        {secciones.map((s) => (
+        {SECCIONES.map((s) => (
           <div key={s.grupo}>
             <div className="nav-seccion">{s.grupo}</div>
             {s.items.map((it) => (
@@ -192,10 +226,52 @@ export default function App() {
         ))}
       </aside>
 
+      {/* topbar móvil + hamburguesa */}
+      <div className="topbar-movil">
+        <Logo compacto />
+        <button
+          className={`btn-burger${drawer ? " abierto" : ""}`}
+          onClick={() => setDrawer((v) => !v)}
+          aria-label={drawer ? "Cerrar menú" : "Abrir menú"}
+          aria-expanded={drawer}
+        >
+          {drawer ? <X size={20} weight="bold" /> : <List size={20} weight="bold" />}
+        </button>
+      </div>
+
+      {/* drawer móvil con la navegación completa */}
+      <div
+        className={`drawer-fondo${drawer ? " abierto" : ""}`}
+        onClick={() => setDrawer(false)}
+        aria-hidden="true"
+      />
+      <aside className={`drawer${drawer ? " abierto" : ""}`} aria-hidden={!drawer}>
+        <div className="drawer-cab">
+          <Logo compacto />
+          <button className="btn btn-mini" onClick={() => setDrawer(false)} aria-label="Cerrar menú">
+            <X size={15} weight="bold" />
+          </button>
+        </div>
+        {SECCIONES.map((s) => (
+          <div key={s.grupo}>
+            <div className="nav-seccion">{s.grupo}</div>
+            {s.items.map((it) => (
+              <a
+                key={it.r}
+                className={`nav-item${activa(it.r) ? " activo" : ""}`}
+                onClick={() => ir(it.r)}
+              >
+                {it.i} {it.l}
+              </a>
+            ))}
+          </div>
+        ))}
+      </aside>
+
       <main className="contenido">{pantalla}</main>
 
-      <nav className="nav-inferior">
-        {navInferior.map((it) => (
+      <nav className="nav-inferior" aria-label="Navegación principal">
+        {NAV_INFERIOR.map((it) => (
           <a key={it.r} className={activa(it.r) ? "activo" : ""} onClick={() => navegar(it.r)}>
             {it.i} {it.l}
           </a>

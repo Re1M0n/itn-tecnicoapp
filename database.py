@@ -19,7 +19,7 @@ CARPETA_DATOS = Path(__file__).resolve().parent / "data"
 # (útil para tests y para instalaciones que guarden datos en otro lado).
 RUTA_DB = Path(os.environ.get("ITN_DB", str(CARPETA_DATOS / "itn.db")))
 
-TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios"]
+TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios", "presupuestos", "presupuesto_items"]
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS clientes (
@@ -91,6 +91,29 @@ CREATE TABLE IF NOT EXISTS retiros (
     direccion TEXT DEFAULT '',
     descripcion TEXT DEFAULT '',
     creado TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS presupuestos (
+    id TEXT PRIMARY KEY,
+    cliente_id TEXT NOT NULL,
+    equipo_id TEXT DEFAULT '',
+    modalidad TEXT DEFAULT 'En taller',
+    estado TEXT DEFAULT 'Pendiente',
+    problema TEXT DEFAULT '',
+    validez_dias INTEGER DEFAULT 30,
+    notas TEXT DEFAULT '',
+    orden_id TEXT DEFAULT '',
+    historial TEXT DEFAULT '[]',
+    creado TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS presupuesto_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    presupuesto_id TEXT NOT NULL,
+    descripcion TEXT NOT NULL,
+    cantidad INTEGER DEFAULT 1,
+    precio_unitario REAL DEFAULT 0,
+    tipo TEXT DEFAULT 'servicio'
 );
 
 CREATE TABLE IF NOT EXISTS precios (
@@ -292,6 +315,43 @@ class DB:
 
     def categorias_precio(self):
         return [r["categoria"] for r in self.q("SELECT DISTINCT categoria FROM precios ORDER BY categoria")]
+
+    # --------------------------------------------------- presupuestos ----
+    def presupuesto(self, pid):
+        return self.buscar('presupuestos', 'id', pid)
+
+    def presupuestos_de(self, cid):
+        return self.q("SELECT * FROM presupuestos WHERE cliente_id = ? ORDER BY creado DESC, id DESC", cid)
+
+    def presupuestos_abiertos(self):
+        return self.q(
+            "SELECT * FROM presupuestos WHERE estado IN ('Pendiente','Aprobado') "
+            "ORDER BY creado DESC, id DESC"
+        )
+
+    def presupuestos_todos(self):
+        return self.q('SELECT * FROM presupuestos ORDER BY creado DESC, id DESC')
+
+    def presupuesto_items(self, pid):
+        return self.q('SELECT * FROM presupuesto_items WHERE presupuesto_id = ? ORDER BY id', pid)
+
+    def guardar_items_presupuesto(self, pid, items) -> None:
+        """Reemplaza los ítems de un presupuesto. items: lista de dicts."""
+        self.conn.execute('DELETE FROM presupuesto_items WHERE presupuesto_id = ?', (pid,))
+        for it in items:
+            self.conn.execute(
+                'INSERT INTO presupuesto_items (presupuesto_id, descripcion, cantidad, precio_unitario, tipo) '
+                'VALUES (?,?,?,?,?)',
+                (pid, it['descripcion'], it['cantidad'], it['precio_unitario'], it['tipo']),
+            )
+        self.conn.commit()
+        self.dirty = True
+
+    def total_presupuesto(self, pid) -> float:
+        fila = self.uno(
+            'SELECT SUM(cantidad * precio_unitario) AS t FROM presupuesto_items WHERE presupuesto_id = ?', pid
+        )
+        return float(fila['t'] or 0)
 
     # ----------------------------------------------------------- respaldo ----
     def hacer_backup(self) -> Path:

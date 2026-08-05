@@ -191,7 +191,105 @@ a:hover {
   border-color: var(--borde);
 }
 
-/* barra inferior en móvil */
+/* topbar móvil con hamburguesa */
+.topbar-movil {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  height: 54px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 14px;
+  background: rgba(12, 17, 23, 0.95);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--borde);
+}
+.topbar-movil .marca {
+  padding: 0;
+  gap: 9px;
+}
+.topbar-movil .marca-caja {
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+  border-radius: 7px;
+}
+.topbar-movil .marca-sub {
+  display: none;
+}
+.btn-burger {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--borde2);
+  background: var(--panel);
+  color: var(--texto);
+  border-radius: var(--r-ctl);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.btn-burger:hover,
+.btn-burger.abierto {
+  border-color: var(--acento);
+  color: var(--acento);
+  background: var(--panel2);
+}
+
+/* drawer lateral móvil (hamburguesa) */
+.drawer-fondo {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(3, 7, 11, 0.62);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.drawer-fondo.abierto {
+  display: block;
+  opacity: 1;
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 56;
+  width: 268px;
+  max-width: 82vw;
+  background: var(--bg2);
+  border-right: 1px solid var(--borde2);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px 24px;
+  overflow-y: auto;
+  transform: translateX(-100%);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 20px 0 50px rgba(0, 0, 0, 0.5);
+  visibility: hidden;
+  pointer-events: none;
+}
+.drawer.abierto {
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+}
+.drawer-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 14px;
+}
+.drawer .nav-seccion {
+  padding-top: 12px;
+}
+
+/* barra inferior en móvil (solo lo frecuente) */
 .nav-inferior {
   display: none;
   position: fixed;
@@ -230,6 +328,15 @@ a:hover {
 .nav-inferior a.activo {
   color: var(--acento);
   border-top-color: var(--acento);
+}
+
+@media (max-width: 899px) {
+  .topbar-movil {
+    display: flex;
+  }
+  .contenido {
+    padding-top: 66px;
+  }
 }
 
 /* -------------------------------------------------- encabezados ---- */

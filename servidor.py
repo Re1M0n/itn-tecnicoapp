@@ -77,6 +77,15 @@ class OrdenIn(BaseModel):
     items: list[ItemIn] = []
 
 
+class PresupuestoIn(BaseModel):
+    cliente_id: str
+    equipo_id: str = ""
+    modalidad: str = "En taller"
+    problema: str = ""
+    validez_dias: int = 30
+    items: list[ItemIn] = []
+
+
 class TicketIn(BaseModel):
     cliente_id: str
     asunto: str
@@ -171,6 +180,14 @@ def _orden_resumen(db: DB, o):
     d["equipo_txt"] = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
     d["total"] = round(db.total_orden(o["id"]), 2)
     d["saldo"] = round(d["total"] - (o["adelanto"] or 0), 2)
+    return d
+
+
+def _presupuesto_resumen(db: DB, p):
+    d = _d(p)
+    d["cliente_nombre"] = db.nombre_cliente(p["cliente_id"])
+    d["equipo_txt"] = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
+    d["total"] = round(db.total_presupuesto(p["id"]), 2)
     return d
 
 
@@ -409,6 +426,106 @@ def api_ticket_termico(oid: str, db: DB = D):
     if not db.orden(oid):
         raise HTTPException(404, "Orden no encontrada.")
     return _ticket_orden_html(db, oid)
+
+
+# ----------------------------------------------------------- presupuestos ----
+@app.get("/api/presupuestos")
+def api_presupuestos(estado: str = "abiertos", db: DB = D):
+    if estado == "todos":
+        filas = db.presupuestos_todos()
+    else:
+        filas = db.presupuestos_abiertos()
+    return [_presupuesto_resumen(db, p) for p in filas]
+
+
+@app.post("/api/presupuestos")
+def api_crear_presupuesto(entrada: PresupuestoIn, db: DB = D):
+    if not db.cliente(entrada.cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    items = [
+        {"descripcion": i.descripcion, "cantidad": max(1, i.cantidad),
+         "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo}
+        for i in entrada.items
+    ]
+    if not items:
+        raise HTTPException(400, "El presupuesto necesita al menos un ítem.")
+    pid = servicios.crear_presupuesto(
+        db, entrada.cliente_id, entrada.equipo_id, entrada.modalidad,
+        entrada.problema, entrada.validez_dias, items,
+    )
+    return _presupuesto_resumen(db, db.presupuesto(pid))
+
+
+@app.get("/api/presupuestos/{pid}")
+def api_presupuesto(pid: str, db: DB = D):
+    p = db.presupuesto(pid)
+    if not p:
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    d = _presupuesto_resumen(db, p)
+    d["historial"] = json.loads(p["historial"] or "[]")
+    d["estados_posibles"] = servicios.estados_posibles_presupuesto(db, pid)
+    equipo = db.equipo(p["equipo_id"]) if p["equipo_id"] else None
+    return {
+        "presupuesto": d,
+        "cliente": _d(db.cliente(p["cliente_id"])),
+        "equipo": _d(equipo),
+        "items": [_d(r) for r in db.presupuesto_items(pid)],
+    }
+
+
+@app.post("/api/presupuestos/{pid}/estado")
+def api_estado_presupuesto(pid: str, body: dict, db: DB = D):
+    nuevo = (body or {}).get("nuevo", "")
+    if not servicios.cambiar_estado_presupuesto(db, pid, nuevo):
+        raise HTTPException(400, f"No se puede pasar a «{nuevo}» desde el estado actual.")
+    return _presupuesto_resumen(db, db.presupuesto(pid))
+
+
+@app.post("/api/presupuestos/{pid}/items")
+def api_agregar_item_presupuesto(pid: str, item: ItemIn, db: DB = D):
+    if not db.presupuesto(pid):
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    servicios.agregar_item_presupuesto(
+        db, pid, item.descripcion, max(1, item.cantidad), max(0.0, item.precio_unitario), item.tipo
+    )
+    return {"items": [_d(r) for r in db.presupuesto_items(pid)], "total": db.total_presupuesto(pid)}
+
+
+@app.delete("/api/presupuestos/{pid}/items/{idx}")
+def api_quitar_item_presupuesto(pid: str, idx: int, db: DB = D):
+    if not servicios.quitar_item_presupuesto(db, pid, idx):
+        raise HTTPException(400, "Ítem no válido.")
+    return {"items": [_d(r) for r in db.presupuesto_items(pid)], "total": db.total_presupuesto(pid)}
+
+
+@app.post("/api/presupuestos/{pid}/convertir")
+def api_convertir_presupuesto(pid: str, db: DB = D):
+    oid = servicios.convertir_presupuesto_en_orden(db, pid)
+    if not oid:
+        raise HTTPException(400, "El presupuesto debe estar «Aprobado» para convertirse en orden.")
+    return {"orden_id": oid}
+
+
+@app.get("/api/presupuestos/{pid}/whatsapp")
+def api_whatsapp_presupuesto(pid: str, db: DB = D):
+    p = db.presupuesto(pid)
+    if not p:
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    c = db.cliente(p["cliente_id"])
+    if not c or not c["telefono"]:
+        raise HTTPException(400, "El cliente no tiene teléfono cargado.")
+    total = db.total_presupuesto(pid)
+    texto = servicios.mensaje_presupuesto_aprobado(
+        c["nombre"], pid, total, db.descripcion_equipo(p["equipo_id"])
+    )
+    return {"url": servicios.whatsapp_url(c["telefono"], texto), "mensaje": texto}
+
+
+@app.get("/api/presupuestos/{pid}/imprimir", response_class=HTMLResponse)
+def api_imprimir_presupuesto(pid: str, db: DB = D):
+    if not db.presupuesto(pid):
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    return servicios.presupuesto_html(db, pid)
 
 
 # ---------------------------------------------------------------- tickets ----
