@@ -302,6 +302,43 @@ function StockEditable({ p, onGuardar }) {
   );
 }
 
+function PrecioEditable({ p, onGuardar }) {
+  const [edit, setEdit] = useState(false);
+  const [v, setV] = useState(String(p.precio ?? ""));
+
+  const guardar = () => {
+    setEdit(false);
+    const n = parseMoney(v);
+    if (v.trim() === "" || n <= 0) return toast("Precio inválido.", "error");
+    if (n !== p.precio) onGuardar(n);
+  };
+
+  if (!edit)
+    return (
+      <span className="precio-editable">
+        <span className="mono" style={{ color: "var(--verde)", fontWeight: 700 }}>
+          {dinero(p.precio)}
+        </span>
+        <button className="btn btn-enlace" onClick={() => setEdit(true)} title="Editar precio">
+          <PencilSimple size={13} />
+        </button>
+      </span>
+    );
+
+  return (
+    <input
+      className="mono"
+      autoFocus
+      value={v}
+      placeholder="15000"
+      onChange={(e) => setV(e.target.value)}
+      onBlur={guardar}
+      onKeyDown={(e) => e.key === "Enter" && guardar()}
+      style={{ width: 110, textAlign: "right" }}
+    />
+  );
+}
+
 function PrecioForm({ inicial, cats, onGuardar, onCancelar }) {
   const [f, setF] = useState({
     codigo: inicial?.codigo || "",
