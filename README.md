@@ -356,6 +356,22 @@ argentino (`15000`, `12.500,50`, `$ 1.250.000`).
 - ¿Importar `.xlsx`? Una sola vez: `pip install openpyxl`
 - ¿Subieron los precios 10%? **Lista de precios → Actualizar por porcentaje**.
 
+## Repuestos, insumos y proveedores
+
+Al crear una **orden**, cada ítem puede marcarse como **Servicio**, **Repuesto**
+o **Insumo** (pasta/pad térmico, por ejemplo), y si es repuesto/insumo:
+
+- **En taller** → sale del inventario local (descuenta stock si el ítem lo
+  tiene controlado).
+- **A pedir (proveedor)** → se pide afuera: no bloquea la orden por falta de
+  stock, no descuenta inventario, y en el ticket figura «→ pedir» con el
+  proveedor.
+
+La lista de proveedores (arranca con **Mercadolibre**) se administra en
+**Lista de precios → Proveedores**; el campo proveedor de cada ítem elige de
+esa lista. Los ítems con stock 0 en la lista de precios arrancan directo
+como «a pedir» al agregarlos a una orden.
+
 ## Datos y privacidad
 
 - Base SQLite: `data/itn.db` (nunca se sube al repo).

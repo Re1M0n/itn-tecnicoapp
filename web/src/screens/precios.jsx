@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, parseMoney, urlPlantilla } from "../api.js";
 import { Campo, Cargando, Modal, Pagina, Panel, Vacio, toast } from "../components.jsx";
-import { Tag, Plus, MagnifyingGlass, Upload, Download, Trash, Percent, PencilSimple } from "@phosphor-icons/react";
+import { Tag, Plus, MagnifyingGlass, Upload, Download, Trash, Percent, PencilSimple, Truck } from "@phosphor-icons/react";
 
 export function Precios() {
   const [lista, setLista] = useState(null);
@@ -11,7 +11,11 @@ export function Precios() {
   const [importar, setImportar] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const [pctForm, setPctForm] = useState({ cat: "", pct: "" });
+  const [proveedores, setProveedores] = useState([]);
+  const [provModal, setProvModal] = useState(false);
   const tiempo = useRef(null);
+
+  const cargarProveedores = () => api.proveedores().then(setProveedores).catch(() => {});
 
   const cargar = (texto = q, categoria = cat) => {
     setQ(texto);
@@ -25,6 +29,7 @@ export function Precios() {
   useEffect(() => {
     cargar();
     api.categoriasPrecio().then(setCats).catch(() => {});
+    cargarProveedores();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -109,6 +114,9 @@ export function Precios() {
             </a>
             <button className="btn" onClick={() => setImportar(true)}>
               <Upload size={16} /> Importar
+            </button>
+            <button className="btn" onClick={() => setProvModal(true)} title="Lista de proveedores de repuestos e insumos">
+              <Truck size={16} /> Proveedores
             </button>
             <button className="btn btn-primario" onClick={() => setNuevo(true)}>
               <Plus size={16} weight="bold" /> Nuevo
@@ -224,11 +232,17 @@ export function Precios() {
       )}
 
       {importar && <ImportarModal onCerrar={() => setImportar(false)} alImportar={() => { cargar("", ""); api.categoriasPrecio().then(setCats).catch(() => {}); }} />}
+      {provModal && (
+        <Modal titulo="Proveedores" onCerrar={() => setProvModal(false)}>
+          <ProveedoresModal proveedores={proveedores} alCambiar={cargarProveedores} onCerrar={() => setProvModal(false)} />
+        </Modal>
+      )}
       {nuevo && (
         <Modal titulo={nuevo.id ? "Editar precio" : "Nuevo precio"} onCerrar={() => setNuevo(false)}>
           <PrecioForm
             inicial={nuevo.id ? nuevo : null}
             cats={cats}
+            proveedores={proveedores}
             onGuardar={async (f) => {
               try {
                 if (nuevo.id) {
@@ -339,7 +353,84 @@ function PrecioEditable({ p, onGuardar }) {
   );
 }
 
-function PrecioForm({ inicial, cats, onGuardar, onCancelar }) {
+function ProveedoresModal({ proveedores, alCambiar, onCerrar }) {
+  const [nombre, setNombre] = useState("");
+
+  const agregar = async () => {
+    if (!nombre.trim()) return toast("Escribí el nombre del proveedor.", "error");
+    try {
+      await api.crearProveedor(nombre.trim());
+      setNombre("");
+      toast("Proveedor agregado.");
+      alCambiar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  const borrar = async (p) => {
+    if (!confirm(`¿Quitar «${p.nombre}» de la lista?`)) return;
+    try {
+      await api.borrarProveedor(p.id);
+      toast("Proveedor quitado.");
+      alCambiar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  return (
+    <>
+      <p className="dim" style={{ marginTop: 0 }}>
+        La lista de proveedores de repuestos e insumos. Cuando un ítem sale «a pedir»,
+        elegís de acá quién lo provee (Mercadolibre viene cargado).
+      </p>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <input
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && agregar()}
+          placeholder="Nuevo proveedor… (ej: Distribuidora X)"
+          style={{ flex: 1 }}
+        />
+        <button className="btn btn-primario" onClick={agregar}>
+          <Plus size={15} /> Agregar
+        </button>
+      </div>
+      <div>
+        {proveedores.length === 0 && (
+          <p className="dim" style={{ margin: 0 }}>
+            Sin proveedores todavía.
+          </p>
+        )}
+        {proveedores.map((p) => (
+          <div
+            key={p.id}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "8px 2px",
+              borderBottom: "1px solid var(--borde)",
+            }}
+          >
+            <span>{p.nombre}</span>
+            <button className="btn btn-enlace peligro" onClick={() => borrar(p)}>
+              <Trash size={14} /> Quitar
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="modal-pie" style={{ padding: 0, border: "none", marginTop: 4 }}>
+        <button className="btn" onClick={onCerrar}>
+          Cerrar
+        </button>
+      </div>
+    </>
+  );
+}
+
+function PrecioForm({ inicial, cats, proveedores, onGuardar, onCancelar }) {
   const [f, setF] = useState({
     codigo: inicial?.codigo || "",
     descripcion: inicial?.descripcion || "",
@@ -384,8 +475,18 @@ function PrecioForm({ inicial, cats, onGuardar, onCancelar }) {
         <Campo etiqueta="Stock (repuestos)" ayuda="Dejá vacío si no se controla. Si falta, marcá «pendiente de proveedor».">
           <input className="mono" value={f.stock === "" ? "" : f.stock} onChange={set("stock")} placeholder="vacío = sin control" />
         </Campo>
-        <Campo etiqueta="Proveedor" ayuda="Si el repuesto no está en stock.">
-          <input value={f.proveedor} onChange={set("proveedor")} placeholder="Ej: a consultar / distribuidor X" />
+        <Campo etiqueta="Proveedor" ayuda="Si el repuesto no está en stock. La lista se administra con «Proveedores».">
+          <select value={f.proveedor} onChange={set("proveedor")}>
+            <option value="">—</option>
+            {f.proveedor && !proveedores.some((p) => p.nombre === f.proveedor) && (
+              <option value={f.proveedor}>{f.proveedor} (no está en la lista)</option>
+            )}
+            {proveedores.map((p) => (
+              <option key={p.id} value={p.nombre}>
+                {p.nombre}
+              </option>
+            ))}
+          </select>
         </Campo>
       </div>
       <div className="modal-pie" style={{ padding: 0, border: "none", marginTop: 4 }}>

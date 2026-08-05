@@ -53,12 +53,15 @@ def chequear_stock(db: DB, items: list) -> list:
 
     Compara cada ítem con su precio de referencia: si el ítem tiene control
     de inventario (stock >= 0) y la cantidad pedida supera el disponible,
-    suma el faltante. No modifica nada.
+    suma el faltante. Los ítems con origen 'proveedor' (se piden, no están
+    en el taller) se saltan. No modifica nada.
     """
     faltan = []
     usados = {}
     for item in items:
-        if item.get("tipo") != "repuesto":
+        if item.get("origen") == "proveedor":
+            continue  # se pide al proveedor; no consume stock local
+        if item.get("tipo") not in ("repuesto", "insumo"):
             continue
         p = _precio_de_item(db, item)
         if not p or p["stock"] < 0:
@@ -71,9 +74,15 @@ def chequear_stock(db: DB, items: list) -> list:
 
 
 def _ajustar_stock(db: DB, items: list, delta: int) -> None:
-    """Descuenta (delta=-1) o devuelve (delta=+1) stock de repuestos."""
+    """Descuenta (delta=-1) o devuelve (delta=+1) stock de repuestos.
+
+    Solo afecta ítems de origen 'taller' (los que salen del inventario local);
+    los que se piden al proveedor no tocan el stock.
+    """
     for item in items:
-        if item.get("tipo") != "repuesto":
+        if item.get("origen") == "proveedor":
+            continue
+        if item.get("tipo") not in ("repuesto", "insumo"):
             continue
         p = _precio_de_item(db, item)
         if not p or p["stock"] < 0:
@@ -164,7 +173,7 @@ def cambiar_estado_orden(db: DB, oid: str, nuevo: str) -> bool:
     return True
 
 
-def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str, codigo: str = "") -> None:
+def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unitario: float, tipo: str, codigo: str = "", origen: str = "", proveedor: str = "") -> None:
     items = [dict(i) for i in db.orden_items(oid)]
     items.append({
         "descripcion": descripcion,
@@ -172,6 +181,8 @@ def agregar_item(db: DB, oid: str, descripcion: str, cantidad: int, precio_unita
         "precio_unitario": precio_unitario,
         "tipo": tipo,
         "codigo": codigo or "",
+        "origen": origen or "",
+        "proveedor": proveedor or "",
     })
     db.guardar_items(oid, items)
 

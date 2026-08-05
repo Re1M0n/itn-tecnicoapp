@@ -129,6 +129,11 @@ export const api = {
   porcentajePrecios: (categoria, pct) =>
     req("POST", "/precios/porcentaje", { categoria, pct }),
 
+  // proveedores
+  proveedores: () => req("GET", "/proveedores"),
+  crearProveedor: (nombre) => req("POST", "/proveedores", { nombre }),
+  borrarProveedor: (id) => req("DELETE", `/proveedores/${id}`),
+
   // respaldos
   respaldos: () => req("GET", "/respaldos"),
   crearRespaldo: () => req("POST", "/respaldos"),

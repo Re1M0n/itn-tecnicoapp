@@ -92,8 +92,14 @@ class ItemIn(BaseModel):
     descripcion: str
     cantidad: int = 1
     precio_unitario: float = 0.0
-    tipo: str = "servicio"
+    tipo: str = "servicio"  # servicio | repuesto | insumo
     codigo: str = ""
+    origen: str = ""  # '' | 'taller' | 'proveedor'
+    proveedor: str = ""  # nombre del proveedor si origen == 'proveedor'
+
+
+class ProveedorIn(BaseModel):
+    nombre: str
 
 
 class OrdenIn(BaseModel):
@@ -503,7 +509,9 @@ def api_crear_orden(entrada: OrdenIn, db: DB = D):
     items = [
         {"descripcion": i.descripcion, "cantidad": max(1, i.cantidad),
          "precio_unitario": max(0.0, i.precio_unitario), "tipo": i.tipo,
-         "codigo": getattr(i, "codigo", "") or ""}
+         "codigo": getattr(i, "codigo", "") or "",
+         "origen": getattr(i, "origen", "") or "",
+         "proveedor": getattr(i, "proveedor", "") or ""}
         for i in entrada.items
     ]
     if not items:
@@ -550,12 +558,12 @@ def api_agregar_item(oid: str, item: ItemIn, db: DB = D):
     nuevo = {
         "descripcion": item.descripcion, "cantidad": max(1, item.cantidad),
         "precio_unitario": max(0.0, item.precio_unitario), "tipo": item.tipo,
-        "codigo": item.codigo,
+        "codigo": item.codigo, "origen": item.origen or "", "proveedor": item.proveedor or "",
     }
     faltan = servicios.chequear_stock(db, [nuevo])
     if faltan:
-        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé o marcá pendiente de proveedor.")
-    servicios.agregar_item(db, oid, nuevo["descripcion"], nuevo["cantidad"], nuevo["precio_unitario"], nuevo["tipo"], nuevo["codigo"])
+        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.")
+    servicios.agregar_item(db, oid, nuevo["descripcion"], nuevo["cantidad"], nuevo["precio_unitario"], nuevo["tipo"], nuevo["codigo"], nuevo["origen"], nuevo["proveedor"])
     servicios._ajustar_stock(db, [nuevo], -1)
     return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
 
@@ -811,6 +819,30 @@ def api_ticket_retiro(rid: str, ancho: str = "80", db: DB = D):
     if not db.retiro(rid):
         raise HTTPException(404, "Retiro no encontrado.")
     return _ticket_retiro_html(db, rid, ancho)
+
+
+# ------------------------------------------------------------ proveedores ----
+@app.get("/api/proveedores")
+def api_proveedores(db: DB = D):
+    return [_d(r) for r in db.proveedores_listar()]
+
+
+@app.post("/api/proveedores")
+def api_crear_proveedor(entrada: ProveedorIn, db: DB = D):
+    nombre = entrada.nombre.strip()
+    if not nombre:
+        raise HTTPException(400, "El nombre del proveedor es obligatorio.")
+    existente = db.proveedor_por_nombre(nombre)
+    if existente:
+        return {"ok": True, "proveedor": _d(existente), "ya_existia": True}
+    pid = db.proveedor_crear(nombre)
+    return {"ok": True, "proveedor": _d(db.proveedor(pid))}
+
+
+@app.delete("/api/proveedores/{pid}")
+def api_borrar_proveedor(pid: str, db: DB = D):
+    db.borrar("proveedores", "id", pid)
+    return {"ok": True}
 
 
 # --------------------------------------------------------------- precios ----
@@ -1136,8 +1168,12 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
         mm, w, fs, tfs, sfs, recorte = "58", "50mm", "9px", "11px", "11px", 18
     else:
         mm, w, fs, tfs, sfs, recorte = "80", "72mm", "10.5px", "13px", "13px", 26
+    # `origen` puede faltar en bases viejas: chequear con keys() (funciona
+    # tanto con sqlite3.Row como con los wrappers de postgres/mysql).
     filas = "".join(
-        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:recorte])}</td><td>{it['cantidad']}x</td>"
+        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:recorte])}"
+        f"{_esc('  → pedir' if ('origen' in it.keys() and it['origen'] == 'proveedor') else '')}</td>"
+        f"<td>{it['cantidad']}x</td>"
         f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )

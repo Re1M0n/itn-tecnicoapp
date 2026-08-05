@@ -28,7 +28,7 @@ CARPETA_DATOS = Path(__file__).resolve().parent / "data"
 _ITN_DB = os.environ.get("ITN_DB") or os.environ.get("DATABASE_URL") or ""
 RUTA_DB = _ITN_DB if "://" in _ITN_DB else Path(_ITN_DB or (CARPETA_DATOS / "itn.db"))
 
-TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios", "presupuestos", "presupuesto_items", "config"]
+TABLAS = ["clientes", "equipos", "ordenes", "orden_items", "tickets", "retiros", "precios", "presupuestos", "presupuesto_items", "proveedores", "config"]
 
 
 # ----------------------------------------------------------- motores -------
@@ -151,6 +151,11 @@ CREATE TABLE IF NOT EXISTS precios (
     unidad TEXT DEFAULT 'servicio',
     stock INTEGER DEFAULT -1,
     proveedor TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS proveedores (
+    id {IDPK} PRIMARY KEY,
+    nombre VARCHAR(120) NOT NULL UNIQUE
 );
 
 CREATE TABLE IF NOT EXISTS config (
@@ -311,6 +316,26 @@ class DB:
                 if self.motor == "postgres" else
                 "ALTER TABLE orden_items ADD COLUMN codigo TEXT DEFAULT ''"
             )
+        # Origen del ítem ('' | 'taller' | 'proveedor') y proveedor elegido.
+        if "origen" not in cols_items:
+            self.conn.execute(
+                "ALTER TABLE orden_items ADD COLUMN IF NOT EXISTS origen TEXT DEFAULT ''"
+                if self.motor == "postgres" else
+                "ALTER TABLE orden_items ADD COLUMN origen TEXT DEFAULT ''"
+            )
+        if "proveedor" not in cols_items:
+            self.conn.execute(
+                "ALTER TABLE orden_items ADD COLUMN IF NOT EXISTS proveedor TEXT DEFAULT ''"
+                if self.motor == "postgres" else
+                "ALTER TABLE orden_items ADD COLUMN proveedor TEXT DEFAULT ''"
+            )
+        # Lista de proveedores: la primera vez se crea con Mercadolibre.
+        if not self.config_get("seed_proveedores"):
+            if not self.uno("SELECT COUNT(*) AS n FROM proveedores")["n"]:
+                self.insertar("proveedores", {
+                    "id": self.proximo_id("proveedores", "PRV"), "nombre": "Mercadolibre",
+                })
+            self.config_set("seed_proveedores", "1")
 
     def cerrar(self) -> None:
         self.conn.close()
@@ -472,12 +497,12 @@ class DB:
             f"DELETE FROM orden_items WHERE orden_id = {self._ph}", (oid,)
         )
         for it in items:
-            ph = ", ".join([self._ph] * 6)
+            ph = ", ".join([self._ph] * 8)
             self.conn.execute(
-                f"INSERT INTO orden_items (orden_id, descripcion, cantidad, precio_unitario, tipo, codigo) "
+                f"INSERT INTO orden_items (orden_id, descripcion, cantidad, precio_unitario, tipo, codigo, origen, proveedor) "
                 f"VALUES ({ph})",
                 (oid, it["descripcion"], it["cantidad"], it["precio_unitario"], it["tipo"],
-                 it.get("codigo", "") or ""),
+                 it.get("codigo", "") or "", it.get("origen", "") or "", it.get("proveedor", "") or ""),
             )
         self.conn.commit()
         self.dirty = True
@@ -488,6 +513,21 @@ class DB:
             oid,
         )
         return float(fila["t"] or 0)
+
+    # ------------------------------------------------------ proveedores ----
+    def proveedores_listar(self):
+        return self.q("SELECT * FROM proveedores ORDER BY nombre")
+
+    def proveedor(self, pid):
+        return self.buscar("proveedores", "id", pid)
+
+    def proveedor_por_nombre(self, nombre):
+        return self.uno(f"SELECT * FROM proveedores WHERE nombre = {self._ph}", nombre)
+
+    def proveedor_crear(self, nombre):
+        pid = self.proximo_id("proveedores", "PRV")
+        self.insertar("proveedores", {"id": pid, "nombre": nombre})
+        return pid
 
     # ----------------------------------------------------------- tickets ----
     def ticket(self, tid):
