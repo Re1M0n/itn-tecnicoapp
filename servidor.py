@@ -193,7 +193,9 @@ async def _auth_http(request: Request, call_next):
         or p.startswith("/api/auth")
         or p.startswith("/api/login")
         or p.startswith("/api/logout")
-        or p.startswith("/api/config")
+        # De /api/config solo el GET es público (branding del login);
+        # cualquier escritura (ej. el acento) exige sesión vía _acceso_ok.
+        or (p.startswith("/api/config") and request.method == "GET")
     )
     # El logo es branding público (se muestra en el login), así que el GET
     # queda abierto; el POST exige sesión (lo controla _acceso_ok abajo).
@@ -308,6 +310,38 @@ def api_auth(request: Request, db: DB = D):
 def api_config(db: DB = D):
     """Público: nombre/tagline del negocio para la pantalla de login."""
     return config_mod.negocio(db)
+
+
+class AcentoIn(BaseModel):
+    acento: str = ""
+
+
+class TemaIn(BaseModel):
+    tema: str = ""
+
+
+@app.put("/api/config/acento")
+def api_config_acento(entrada: AcentoIn, request: Request, db: DB = D):
+    """Guarda el color de acento de la interfaz (preferencia de instalación)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
+    try:
+        config_mod.guardar_acento(db, entrada.acento)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "config": config_mod.negocio(db)}
+
+
+@app.put("/api/config/tema")
+def api_config_tema(entrada: TemaIn, request: Request, db: DB = D):
+    """Guarda el modo día/noche de la interfaz (preferencia de instalación)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
+    try:
+        config_mod.guardar_tema(db, entrada.tema)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "config": config_mod.negocio(db)}
 
 
 @app.post("/api/login")

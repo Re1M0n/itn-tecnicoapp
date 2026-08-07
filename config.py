@@ -25,6 +25,14 @@ TELEFONO_DEFECTO = "+54 11 6246-5566"
 LOGO_ARCHIVO = "logo.png"  # dentro de data/ (CARPETA_DATOS)
 LOGO_MAX_BYTES = 4 * 1024 * 1024  # 4 MB
 
+# Color de acento y modo día/noche de la interfaz: preferencias de
+# instalación (valen en todos los dispositivos que entren a la web).
+# ACENTOS_VALIDOS debe coincidir con ACENTOS en web/src/tema.js (los id).
+# El default (cian / oscuro) lo define el frontend cuando la base todavía
+# no tiene preferencia guardada.
+ACENTOS_VALIDOS = {"cian", "azul", "esmeralda", "violeta", "rosa", "ambar"}
+TEMAS_VALIDOS = {"oscuro", "claro"}
+
 _PBKDF2_ITER = 120_000
 
 
@@ -89,11 +97,30 @@ def borrar_logo() -> None:
     _logo_ruta().unlink(missing_ok=True)
 
 
+def guardar_acento(db, acento: str) -> None:
+    """Guarda el color de acento de la interfaz (preferencia de instalación)."""
+    acento = (acento or "").strip().lower()
+    if acento not in ACENTOS_VALIDOS:
+        raise ValueError("Color de acento no válido.")
+    db.config_set("acento", acento)
+
+
+def guardar_tema(db, tema: str) -> None:
+    """Guarda el modo día/noche de la interfaz (preferencia de instalación)."""
+    tema = (tema or "").strip().lower()
+    if tema not in TEMAS_VALIDOS:
+        raise ValueError("Modo día/noche no válido.")
+    db.config_set("tema", tema)
+
+
 def negocio(db) -> dict:
-    """Datos visibles del negocio (nombre, tagline, teléfono, logo).
+    """Datos visibles del negocio (nombre, tagline, teléfono, logo, acento, tema).
 
     El tagline/teléfono vienen vacíos si el usuario no los definió (o los
     dejó vacíos a propósito); el nombre cae al default solo si no se configuró.
+    `acento` y `tema` son None si nunca se eligieron en esta instalación
+    (entonces cada navegador usa su propia preferencia hasta que alguien las
+    fije).
     """
     nombre = db.config_get("nombre_negocio") or NOMBRE_DEFECTO
     tagline = db.config_get("tagline", default=None)
@@ -103,6 +130,8 @@ def negocio(db) -> dict:
         "tagline": tagline if tagline is not None else TAGLINE_DEFECTO,
         "telefono": telefono if telefono is not None else TELEFONO_DEFECTO,
         "logo": logo_existe(db),
+        "acento": db.config_get("acento", default=None),
+        "tema": db.config_get("tema", default=None),
     }
 
 
