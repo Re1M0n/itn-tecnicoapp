@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, dinero } from "../api.js";
 import { Badge, Cargando, Pagina, Vacio } from "../components.jsx";
 import { navegar } from "../router.jsx";
-import { Wrench, Ticket, Truck, Users, Tag, CheckCircle, Coins, WarningCircle } from "@phosphor-icons/react";
+import { Wrench, Ticket, Truck, Users, CheckCircle, Coins, WarningCircle } from "@phosphor-icons/react";
 
 // Desglose rápido de clientes con saldo pendiente (aparece al pasar el cursor
 // sobre la tarjeta "Saldo por cobrar" del panel).
@@ -46,7 +46,6 @@ export function Dashboard() {
     { n: dinero(r.facturado_mes), l: "Facturado este mes", c: "verde", i: <Coins size={17} />, ruta: "/ordenes" },
     { n: dinero(r.saldo_pendiente), l: "Saldo por cobrar", c: "acento", i: <Coins size={17} />, ruta: "/ordenes", tooltip: <SaldoTooltip lista={r.saldo_por_cliente} /> },
     { n: r.clientes, l: "Clientes", c: "", i: <Users size={17} />, ruta: "/clientes" },
-    { n: r.precios, l: "Precios cargados", c: "", i: <Tag size={17} />, ruta: "/precios" },
     { n: r.sin_stock, l: "Pendientes de proveedor", c: r.sin_stock > 0 ? "ambar" : "", i: <WarningCircle size={17} />, ruta: "/precios" },
   ];
 

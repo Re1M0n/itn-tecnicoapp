@@ -1304,7 +1304,13 @@ a:hover {
 
 /* tooltip de la tarjeta "Saldo por cobrar": desglose por cliente al hover.
    Un puente invisible (solo en hover) une la tarjeta con el tooltip para que
-   el cursor pueda cruzar el hueco sin que desaparezca. */
+   el cursor pueda cruzar el hueco sin que desaparezca. La tarjeta misma
+   sube por encima de sus hermanas (z-index) para que el tooltip, que cuelga
+   debajo, nunca quede tapado por las tarjetas de la fila siguiente. */
+.tarjeta-tooltip:hover,
+.tarjeta-tooltip:focus-visible {
+  z-index: 32;
+}
 .tarjeta-tooltip:hover::before {
   content: "";
   position: absolute;
