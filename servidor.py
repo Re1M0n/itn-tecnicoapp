@@ -126,6 +126,22 @@ class OrdenEditarIn(BaseModel):
     fecha_prometida: str = ""
 
 
+class OrdenCompletaIn(BaseModel):
+    """La orden entera en un solo PUT: cabecera, ítems, adelanto y ajuste."""
+    cliente_id: str = ""
+    equipo_id: str = ""
+    modalidad: str = "En taller"
+    problema: str = ""
+    diagnostico: str = ""
+    fecha_prometida: str = ""
+    adelanto: float = 0.0
+    descuento: float = 0.0
+    descuento_pct: float = 0.0
+    recargo: float = 0.0
+    recargo_pct: float = 0.0
+    items: list[ItemIn] = []
+
+
 class PresupuestoIn(BaseModel):
     cliente_id: str
     equipo_id: str = ""
@@ -146,6 +162,20 @@ class PresupuestoEditarIn(BaseModel):
     modalidad: str = "En taller"
     problema: str = ""
     validez_dias: int = 30
+
+
+class PresupuestoCompletaIn(BaseModel):
+    """El presupuesto entero en un solo PUT: cabecera, ítems y ajuste."""
+    cliente_id: str = ""
+    equipo_id: str = ""
+    modalidad: str = "En taller"
+    problema: str = ""
+    validez_dias: int = 30
+    descuento: float = 0.0
+    descuento_pct: float = 0.0
+    recargo: float = 0.0
+    recargo_pct: float = 0.0
+    items: list[ItemIn] = []
 
 
 class AjusteIn(BaseModel):
@@ -652,11 +682,15 @@ def api_agregar_item(oid: str, item: ItemIn, db: DB = D):
         "precio_unitario": max(0.0, item.precio_unitario), "tipo": item.tipo,
         "codigo": item.codigo, "origen": item.origen or "", "proveedor": item.proveedor or "",
     }
-    faltan = servicios.chequear_stock(db, [nuevo])
-    if faltan:
-        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.")
+    # En órdenes cerradas el stock ya se devolvió: se agrega sin consumir.
+    cerrada = servicios._orden_cerrada(db, oid)
+    if not cerrada:
+        faltan = servicios.chequear_stock(db, [nuevo])
+        if faltan:
+            raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.")
     servicios.agregar_item(db, oid, nuevo["descripcion"], nuevo["cantidad"], nuevo["precio_unitario"], nuevo["tipo"], nuevo["codigo"], nuevo["origen"], nuevo["proveedor"])
-    servicios._ajustar_stock(db, [nuevo], -1)
+    if not cerrada:
+        servicios._ajustar_stock(db, [nuevo], -1)
     return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
 
 
@@ -665,6 +699,38 @@ def api_quitar_item(oid: str, idx: int, db: DB = D):
     if not servicios.quitar_item(db, oid, idx):
         raise HTTPException(400, "Ítem no válido.")
     return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
+
+
+@app.put("/api/ordenes/{oid}/completa")
+def api_editar_orden_completa(oid: str, entrada: OrdenCompletaIn, db: DB = D):
+    """Guarda la orden completa de una vez (cabecera, ítems, adelanto, ajuste).
+
+    Si falta stock para los ítems, responde 409 y no cambia nada.
+    """
+    o = db.orden(oid)
+    if not o:
+        raise HTTPException(404, "Orden no encontrada.")
+    cliente_id = entrada.cliente_id or o["cliente_id"]  # no pisar con vacío
+    if not db.cliente(cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    if not entrada.items:
+        raise HTTPException(400, "La orden necesita al menos un ítem.")
+    items = [i.dict() for i in entrada.items]
+    ok, faltan = servicios.actualizar_orden_completa(
+        db, oid, cliente_id, entrada.equipo_id, entrada.modalidad,
+        entrada.problema, entrada.diagnostico, entrada.fecha_prometida, items,
+        adelanto=entrada.adelanto, descuento=entrada.descuento,
+        recargo=entrada.recargo, descuento_pct=entrada.descuento_pct,
+        recargo_pct=entrada.recargo_pct,
+    )
+    if not ok:
+        if faltan:
+            raise HTTPException(
+                409,
+                "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.",
+            )
+        raise HTTPException(404, "Orden no encontrada.")
+    return _orden_resumen(db, db.orden(oid))
 
 
 @app.put("/api/ordenes/{oid}")
@@ -692,22 +758,25 @@ def api_editar_item_orden(oid: str, idx: int, item: ItemIn, db: DB = D):
     }
     # El ítem viejo devolverá su stock al reemplazarse: si es el mismo repuesto
     # de taller, solo el aumento neto de cantidad tiene que entrar en stock.
-    actuales = [dict(i) for i in db.orden_items(oid)]
-    viejo = actuales[idx] if 0 <= idx < len(actuales) else None
-    mismo_repuesto = (
-        viejo is not None
-        and nuevo["codigo"] and nuevo["codigo"] == viejo.get("codigo")
-        and nuevo["tipo"] in ("repuesto", "insumo") and viejo.get("tipo") in ("repuesto", "insumo")
-        and nuevo["origen"] != "proveedor" and viejo.get("origen") != "proveedor"
-    )
-    if mismo_repuesto:
-        delta = nuevo["cantidad"] - max(1, viejo.get("cantidad", 1))
-        check = [{**nuevo, "cantidad": delta}] if delta > 0 else []
-    else:
-        check = [nuevo]
-    faltan = servicios.chequear_stock(db, check) if check else []
-    if faltan:
-        raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.")
+    # En órdenes cerradas el stock ya se devolvió: se edita sin reconciliar.
+    cerrada = servicios._orden_cerrada(db, oid)
+    if not cerrada:
+        actuales = [dict(i) for i in db.orden_items(oid)]
+        viejo = actuales[idx] if 0 <= idx < len(actuales) else None
+        mismo_repuesto = (
+            viejo is not None
+            and nuevo["codigo"] and nuevo["codigo"] == viejo.get("codigo")
+            and nuevo["tipo"] in ("repuesto", "insumo") and viejo.get("tipo") in ("repuesto", "insumo")
+            and nuevo["origen"] != "proveedor" and viejo.get("origen") != "proveedor"
+        )
+        if mismo_repuesto:
+            delta = nuevo["cantidad"] - max(1, viejo.get("cantidad", 1))
+            check = [{**nuevo, "cantidad": delta}] if delta > 0 else []
+        else:
+            check = [nuevo]
+        faltan = servicios.chequear_stock(db, check) if check else []
+        if faltan:
+            raise HTTPException(409, "Sin stock: " + "; ".join(faltan) + ". Reponé, marcá origen proveedor o elegí otro repuesto.")
     if not servicios.editar_item_orden(
         db, oid, idx, nuevo["descripcion"], nuevo["cantidad"], nuevo["precio_unitario"],
         nuevo["tipo"], nuevo["codigo"], nuevo["origen"], nuevo["proveedor"],
@@ -814,6 +883,29 @@ def api_editar_presupuesto(pid: str, entrada: PresupuestoEditarIn, db: DB = D):
         db, pid, cliente_id, entrada.equipo_id, entrada.modalidad,
         entrada.problema, entrada.validez_dias,
     ):
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    return _presupuesto_resumen(db, db.presupuesto(pid))
+
+
+@app.put("/api/presupuestos/{pid}/completa")
+def api_editar_presupuesto_completa(pid: str, entrada: PresupuestoCompletaIn, db: DB = D):
+    """Guarda el presupuesto completo de una vez (cabecera, ítems y ajuste)."""
+    p = db.presupuesto(pid)
+    if not p:
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    cliente_id = entrada.cliente_id or p["cliente_id"]  # no pisar con vacío
+    if not db.cliente(cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    if not entrada.items:
+        raise HTTPException(400, "El presupuesto necesita al menos un ítem.")
+    items = [i.dict() for i in entrada.items]
+    ok = servicios.actualizar_presupuesto_completa(
+        db, pid, cliente_id, entrada.equipo_id, entrada.modalidad,
+        entrada.problema, entrada.validez_dias, items,
+        descuento=entrada.descuento, recargo=entrada.recargo,
+        descuento_pct=entrada.descuento_pct, recargo_pct=entrada.recargo_pct,
+    )
+    if not ok:
         raise HTTPException(404, "Presupuesto no encontrado.")
     return _presupuesto_resumen(db, db.presupuesto(pid))
 

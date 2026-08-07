@@ -97,6 +97,16 @@ def restablecer_stock(db: DB, items: list) -> None:
     _ajustar_stock(db, items, +1)
 
 
+def _orden_cerrada(db: DB, oid: str) -> bool:
+    """True si la orden está entregada o cancelada: su stock ya se devolvió.
+
+    En esas órdenes, editar/agregar/quitar ítems NO debe volver a tocar el
+    inventario (sería un doble conteo: ya se reincorporó al cerrar).
+    """
+    o = db.orden(oid)
+    return bool(o and o["estado"] in ("Entregado", "Cancelado"))
+
+
 def crear_orden(
     db: DB,
     cliente_id: str,
@@ -200,7 +210,8 @@ def quitar_item(db: DB, oid: str, indice: int) -> bool:
     if 0 <= indice < len(items):
         quitado = items.pop(indice)
         db.guardar_items(oid, items)
-        restablecer_stock(db, [quitado])
+        if not _orden_cerrada(db, oid):
+            restablecer_stock(db, [quitado])  # ya devuelto al cerrar la orden
         return True
     return False
 
@@ -226,8 +237,9 @@ def editar_item_orden(db: DB, oid: str, indice: int, descripcion: str, cantidad:
         "origen": origen or "",
         "proveedor": proveedor or "",
     }
-    restablecer_stock(db, [viejo])
-    _ajustar_stock(db, [nuevo], -1)
+    if not _orden_cerrada(db, oid):
+        restablecer_stock(db, [viejo])
+        _ajustar_stock(db, [nuevo], -1)
     items[indice] = nuevo
     db.guardar_items(oid, items)
     return True
@@ -270,8 +282,139 @@ def actualizar_orden(db: DB, oid: str, cliente_id: str, equipo_id: str, modalida
     return True
 
 
+def _items_difieren(viejos: list, nuevos: list) -> bool:
+    """True si dos listas de ítems no son idénticas (para el historial)."""
+    if len(viejos) != len(nuevos):
+        return True
+    claves = ("descripcion", "cantidad", "precio_unitario", "tipo", "codigo", "origen", "proveedor")
+    for a, b in zip(viejos, nuevos):
+        if any(a.get(k) != b.get(k) for k in claves):
+            return True
+    return False
+
+
+def actualizar_orden_completa(
+    db: DB,
+    oid: str,
+    cliente_id: str,
+    equipo_id: str,
+    modalidad: str,
+    problema: str,
+    diagnostico: str,
+    fecha_prometida: str,
+    items: list,
+    adelanto: float = 0.0,
+    descuento: float = 0.0,
+    recargo: float = 0.0,
+    descuento_pct: float = 0.0,
+    recargo_pct: float = 0.0,
+) -> tuple[bool, list]:
+    """Guarda la orden completa de una vez: cabecera, ítems, adelanto y ajuste.
+
+    Es la edición «todo en uno» de una orden: el editor de la web manda el
+    estado entero y acá se persiste con reconciliación de stock atómica. Si
+    falta stock para los ítems nuevos, no se cambia NADA (se revierte) y se
+    devuelve (False, faltantes). El historial registra solo lo que cambió.
+    """
+    o = db.orden(oid)
+    if not o:
+        return False, []
+    if not items:
+        return False, []  # una orden siempre tiene al menos un ítem
+
+    # ---- cabecera ----
+    cambios = {
+        "cliente_id": cliente_id,
+        "equipo_id": equipo_id,
+        "modalidad": modalidad,
+        "problema": problema,
+        "diagnostico": diagnostico,
+        "fecha_prometida": fecha_prometida,
+    }
+    entradas = []
+    if any(o[k] != v for k, v in cambios.items()):
+        entradas.append("Datos de la reparación editados")
+
+    # ---- ítems: devolver stock del viejo, validar el nuevo, consumir ----
+    viejos = [dict(i) for i in db.orden_items(oid)]
+    limpios = [
+        {
+            "descripcion": i["descripcion"],
+            "cantidad": max(1, int(i["cantidad"])),
+            "precio_unitario": max(0.0, float(i["precio_unitario"])),
+            "tipo": (i.get("tipo") or "servicio"),
+            "codigo": i.get("codigo", "") or "",
+            "origen": i.get("origen", "") or "",
+            "proveedor": i.get("proveedor", "") or "",
+        }
+        for i in items
+    ]
+    if _items_difieren(viejos, limpios):
+        if _orden_cerrada(db, oid):
+            # Entregada/cancelada: el stock ya se devolvió al cerrar; se
+            # guardan los ítems sin volver a tocar el inventario.
+            db.guardar_items(oid, limpios)
+        else:
+            restablecer_stock(db, viejos)  # devuelve lo que consumían los viejos
+            faltan = chequear_stock(db, limpios)
+            if faltan:
+                _ajustar_stock(db, viejos, -1)  # revertir: vuelven a consumir
+                return False, faltan
+            db.guardar_items(oid, limpios)
+            _ajustar_stock(db, limpios, -1)
+        entradas.append("Ítems de la orden editados")
+
+    # ---- adelanto y ajuste ----
+    adel = max(0.0, float(adelanto))
+    desc = max(0.0, float(descuento))
+    desc_pct = max(0.0, min(100.0, float(descuento_pct)))
+    rec = max(0.0, float(recargo))
+    rec_pct = max(0.0, min(100.0, float(recargo_pct)))
+    cambios["adelanto"] = adel
+    cambios["descuento"] = desc
+    cambios["descuento_pct"] = desc_pct
+    cambios["recargo"] = rec
+    cambios["recargo_pct"] = rec_pct
+    if abs(float(o["adelanto"] or 0) - adel) > 0.001:
+        entradas.append(f"Adelanto → ${adel:,.2f}")
+    habia_ajuste = (
+        float(o["descuento"] or 0), float(o["descuento_pct"] or 0),
+        float(o["recargo"] or 0), float(o["recargo_pct"] or 0),
+    )
+    nuevo_ajuste = (desc, desc_pct, rec, rec_pct)
+    if not _ajuste_igual(habia_ajuste, nuevo_ajuste):
+        partes = _partes_ajuste(desc, desc_pct, rec, rec_pct)
+        if partes:
+            entradas.append(f"Ajuste de total: {' + '.join(partes)}")
+        elif habia_ajuste != (0.0, 0.0, 0.0, 0.0):
+            entradas.append("Ajuste de total quitado")
+
+    if entradas:
+        hist = json.loads(o["historial"] or "[]")
+        for e in entradas:
+            hist.append(f"{ahora()} · {e}")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("ordenes", "id", oid, cambios)
+
+    # ---- sincronizar el equipo si cambió (misma lógica que actualizar_orden) ----
+    if equipo_id != o["equipo_id"] and o["estado"] not in ("Entregado", "Cancelado"):
+        viejo = db.equipo(o["equipo_id"]) if o["equipo_id"] else None
+        if viejo and viejo["estado"] in ("En taller", "Listo para retirar"):
+            db.actualizar("equipos", "id", viejo["id"], {"estado": "En uso"})
+        nuevo = db.equipo(equipo_id) if equipo_id else None
+        if nuevo and nuevo["estado"] == "En uso":
+            estado_equipo = "Listo para retirar" if o["estado"] == "Listo" else "En taller"
+            db.actualizar("equipos", "id", equipo_id, {"estado": estado_equipo})
+    return True, []
+
+
 def total_orden(db: DB, oid: str) -> float:
     return db.total_orden(oid)
+
+
+def _ajuste_igual(a, b) -> bool:
+    """True si dos ajustes (monto fijo + porcentaje, descuento/aumento) son iguales."""
+    return all(abs(x - y) < 0.001 for x, y in zip(a, b))
 
 
 def _partes_ajuste(descuento: float, descuento_pct: float, recargo: float, recargo_pct: float) -> list:
@@ -393,6 +536,94 @@ def actualizar_presupuesto(db: DB, pid: str, cliente_id: str, equipo_id: str, mo
     if any(p[k] != v for k, v in cambios.items()):
         hist = json.loads(p["historial"] or "[]")
         hist.append(f"{ahora()} · Datos del presupuesto editados")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("presupuestos", "id", pid, cambios)
+    return True
+
+
+def actualizar_presupuesto_completa(
+    db: DB,
+    pid: str,
+    cliente_id: str,
+    equipo_id: str,
+    modalidad: str,
+    problema: str,
+    validez_dias: int = 30,
+    items: list | None = None,
+    descuento: float = 0.0,
+    recargo: float = 0.0,
+    descuento_pct: float = 0.0,
+    recargo_pct: float = 0.0,
+) -> bool:
+    """Guarda el presupuesto completo de una vez: cabecera, ítems y ajuste.
+
+    Es la edición «todo en uno» de un presupuesto: el editor de la web manda
+    el estado entero y acá se persiste con una sola escritura. A diferencia de
+    las órdenes, un presupuesto no consume stock ni mueve equipos al taller,
+    así que no hay reconciliación de inventario. El historial registra solo lo
+    que cambió de verdad.
+    """
+    p = db.presupuesto(pid)
+    if not p:
+        return False
+    if not items:
+        return False  # un presupuesto siempre tiene al menos un ítem
+
+    # ---- cabecera ----
+    cambios = {
+        "cliente_id": cliente_id,
+        "equipo_id": equipo_id,
+        "modalidad": modalidad,
+        "problema": problema,
+        "validez_dias": max(1, int(validez_dias)),
+    }
+    entradas = []
+    if any(p[k] != v for k, v in cambios.items()):
+        entradas.append("Datos del presupuesto editados")
+
+    # ---- ítems ----
+    viejos = [dict(i) for i in db.presupuesto_items(pid)]
+    limpios = [
+        {
+            "descripcion": i["descripcion"],
+            "cantidad": max(1, int(i["cantidad"])),
+            "precio_unitario": max(0.0, float(i["precio_unitario"])),
+            "tipo": (i.get("tipo") or "servicio"),
+            "codigo": i.get("codigo", "") or "",
+            "origen": i.get("origen", "") or "",
+            "proveedor": i.get("proveedor", "") or "",
+        }
+        for i in items
+    ]
+    if _items_difieren(viejos, limpios):
+        db.guardar_items_presupuesto(pid, limpios)
+        entradas.append("Ítems del presupuesto editados")
+
+    # ---- ajuste ----
+    desc = max(0.0, float(descuento))
+    desc_pct = max(0.0, min(100.0, float(descuento_pct)))
+    rec = max(0.0, float(recargo))
+    rec_pct = max(0.0, min(100.0, float(recargo_pct)))
+    cambios["descuento"] = desc
+    cambios["descuento_pct"] = desc_pct
+    cambios["recargo"] = rec
+    cambios["recargo_pct"] = rec_pct
+    habia_ajuste = (
+        float(p["descuento"] or 0), float(p["descuento_pct"] or 0),
+        float(p["recargo"] or 0), float(p["recargo_pct"] or 0),
+    )
+    nuevo_ajuste = (desc, desc_pct, rec, rec_pct)
+    if not _ajuste_igual(habia_ajuste, nuevo_ajuste):
+        partes = _partes_ajuste(desc, desc_pct, rec, rec_pct)
+        if partes:
+            entradas.append(f"Ajuste de total: {' + '.join(partes)}")
+        elif habia_ajuste != (0.0, 0.0, 0.0, 0.0):
+            entradas.append("Ajuste de total quitado")
+
+    if entradas:
+        hist = json.loads(p["historial"] or "[]")
+        for e in entradas:
+            hist.append(f"{ahora()} · {e}")
         cambios["historial"] = json.dumps(hist, ensure_ascii=False)
     db.actualizar("presupuestos", "id", pid, cambios)
     return True

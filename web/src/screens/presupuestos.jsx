@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, fechaLinda, parseMoney, urlPresupuesto } from "../api.js";
-import { AjusteEntrada, Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Panel, Vacio, toast, valorAjuste } from "../components.jsx";
+import { AjusteEntrada, Badge, Campo, Cargando, ClienteBuscador, EquipoForm, Modal, Pagina, Panel, Vacio, toast, valorAjuste } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import {
   Receipt, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, ArrowRight, ClipboardText, PencilSimple,
@@ -693,6 +693,13 @@ export function PresupuestoDetalle({ id }) {
         sub={`${p.modalidad} · creado ${fechaLinda(p.creado)} · válido por ${p.validez_dias} días`}
         acciones={
           <>
+            <button
+              className="btn"
+              onClick={() => navegar(`/presupuestos/${id}/editar`)}
+              title="Editar el presupuesto completo: datos, ítems y descuentos/aumentos"
+            >
+              <PencilSimple size={16} /> Editar presupuesto
+            </button>
             {p.estados_posibles.map((e) => (
               <button key={e} className="btn btn-primario" onClick={() => cambiarEstado(e)}>
                 Pasar a «{e}»
@@ -966,6 +973,423 @@ export function PresupuestoDetalle({ id }) {
               <PencilSimple size={15} /> Guardar cambios
             </button>
           </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/* ===================================================== editar completo ==== */
+export function PresupuestoEditar({ id }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState("");
+  const [equipos, setEquipos] = useState([]);
+  const [proveedores, setProveedores] = useState([]);
+  const [f, setF] = useState(null);
+  const [items, setItems] = useState([]);
+  const [selector, setSelector] = useState(false);
+  const [manual, setManual] = useState({ descripcion: "", cantidad: "1", precio_unitario: "" });
+  const [ajuste, setAjuste] = useState({
+    desc: { modo: "$", monto: "", pct: "" },
+    rec: { modo: "$", monto: "", pct: "" },
+  });
+  const [enviando, setEnviando] = useState(false);
+  const [equipoNuevo, setEquipoNuevo] = useState(false);
+
+  const cargarEquipos = (cid) => {
+    if (!cid) return setEquipos([]);
+    api.cliente(cid).then((x) => setEquipos(x.equipos || [])).catch(() => setEquipos([]));
+  };
+
+  useEffect(() => {
+    api
+      .presupuesto(id)
+      .then((r) => {
+        const p = r.presupuesto;
+        setD(r);
+        setF({
+          cliente_id: p.cliente_id,
+          equipo_id: p.equipo_id || "",
+          modalidad: p.modalidad,
+          problema: p.problema || "",
+          validez_dias: String(p.validez_dias ?? 30),
+        });
+        setItems(
+          r.items.map((it) => ({
+            descripcion: it.descripcion,
+            cantidad: String(it.cantidad),
+            precio_unitario: String(it.precio_unitario),
+            tipo: it.tipo || "servicio",
+            origen: it.origen || "",
+            proveedor: it.proveedor || "",
+          }))
+        );
+        setAjuste({
+          desc: {
+            modo: (p.descuento_pct || 0) > 0 ? "%" : "$",
+            monto: String(p.descuento ?? 0),
+            pct: String(p.descuento_pct ?? 0),
+          },
+          rec: {
+            modo: (p.recargo_pct || 0) > 0 ? "%" : "$",
+            monto: String(p.recargo ?? 0),
+            pct: String(p.recargo_pct ?? 0),
+          },
+        });
+        cargarEquipos(p.cliente_id);
+      })
+      .catch((e) => setError(e.message));
+    api.proveedores().then(setProveedores).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const elegirCliente = async (cid) => {
+    setF((prev) => ({ ...prev, cliente_id: cid, equipo_id: "" }));
+    cargarEquipos(cid);
+  };
+
+  const crearEquipo = async (frm) => {
+    if (!f.cliente_id) return;
+    try {
+      const nuevo = await api.crearEquipo(f.cliente_id, frm);
+      setEquipos((prev) => (nuevo && !prev.some((e) => e.id === nuevo.id) ? [...prev, nuevo] : prev));
+      setF((prev) => ({ ...prev, equipo_id: nuevo?.id || "" }));
+      setEquipoNuevo(false);
+      toast("Equipo agregado.");
+      cargarEquipos(f.cliente_id);
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  const agregar = (p) => {
+    const tipo = p.stock >= 0 ? "repuesto" : "servicio";
+    const origen = p.stock === 0 ? "proveedor" : p.stock >= 0 ? "taller" : "";
+    setItems((v) => [
+      ...v,
+      {
+        descripcion: p.descripcion, cantidad: "1", precio_unitario: String(p.precio),
+        tipo, codigo: p.codigo || "", origen,
+        proveedor: origen === "proveedor" ? p.proveedor || proveedores[0]?.nombre || "" : "",
+      },
+    ]);
+    setSelector(false);
+    toast("Ítem agregado.");
+  };
+
+  const cambiarItem = (i, k, v) => {
+    setItems((arr) =>
+      arr.map((it, j) => {
+        if (j !== i) return it;
+        const next = { ...it, [k]: v };
+        if (k === "tipo" && v === "servicio") next.origen = "";
+        if (k === "origen" && v === "taller") next.proveedor = "";
+        if (k === "origen" && v === "proveedor" && !next.proveedor && proveedores[0]) {
+          next.proveedor = proveedores[0].nombre;
+        }
+        return next;
+      })
+    );
+  };
+
+  const agregarManual = () => {
+    if (!manual.descripcion.trim()) return;
+    setItems((v) => [
+      ...v,
+      {
+        descripcion: manual.descripcion,
+        cantidad: String(Math.max(1, parseInt(manual.cantidad, 10) || 1)),
+        precio_unitario: String(parseMoney(manual.precio_unitario)),
+        tipo: "servicio", codigo: "", origen: "", proveedor: "",
+      },
+    ]);
+    setManual({ descripcion: "", cantidad: "1", precio_unitario: "" });
+  };
+
+  const subtotal = items.reduce((a, it) => a + (parseInt(it.cantidad, 10) || 1) * parseMoney(it.precio_unitario), 0);
+  const dAjuste = valorAjuste(ajuste.desc, subtotal);
+  const rAjuste = valorAjuste(ajuste.rec, subtotal);
+  const total = Math.max(0, subtotal - dAjuste.total + rAjuste.total);
+
+  const guardar = async () => {
+    if (!f?.cliente_id) return toast("Elegí el cliente.", "error");
+    if (items.length === 0) return toast("Agregá al menos un ítem.", "error");
+    if (items.some((it) => !(it.descripcion || "").trim()))
+      return toast("Ningún ítem puede quedar sin descripción.", "error");
+    setEnviando(true);
+    try {
+      await api.editarPresupuestoCompleta(id, {
+        ...f,
+        validez_dias: parseInt(f.validez_dias, 10) || 30,
+        descuento: dAjuste.monto,
+        descuento_pct: dAjuste.pct,
+        recargo: rAjuste.monto,
+        recargo_pct: rAjuste.pct,
+        items,
+      });
+      toast("Presupuesto actualizado.");
+      navegar(`/presupuestos/${id}`);
+    } catch (e) {
+      toast(e.message, "error");
+      setEnviando(false);
+    }
+  };
+
+  if (error) return <Vacio titulo="Presupuesto no encontrado" detalle={error} />;
+  if (!d || !f) return <Cargando texto="Cargando presupuesto…" />;
+
+  return (
+    <>
+      <div className="miga">
+        <a onClick={() => navegar("/presupuestos")}>Presupuestos</a> / <a onClick={() => navegar(`/presupuestos/${id}`)}>{id}</a> / Editar
+      </div>
+      <Pagina
+        etiqueta="Comercial"
+        titulo={`Editar presupuesto ${id}`}
+        sub="Todo en una pantalla: datos, ítems y descuentos/aumentos."
+        acciones={
+          <button className="btn btn-primario" onClick={guardar} disabled={enviando}>
+            <ClipboardText size={16} /> {enviando ? "Guardando…" : "Guardar cambios"}
+          </button>
+        }
+      />
+
+      <div className="dos-col" style={{ marginBottom: 16 }}>
+        <Panel titulo="Datos del presupuesto">
+          <div className="rejilla">
+            <Campo etiqueta="Cliente *" completo>
+              <ClienteBuscador valor={f.cliente_id} onElegir={elegirCliente} />
+            </Campo>
+            <Campo etiqueta="Equipo">
+              <div style={{ display: "flex", gap: 8 }}>
+                <select value={f.equipo_id} onChange={set("equipo_id")} disabled={!f.cliente_id} style={{ flex: 1 }}>
+                  <option value="">Sin equipo / no aplica</option>
+                  {equipos.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.tipo} {e.marca} {e.modelo} ({e.id})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn btn-mini"
+                  disabled={!f.cliente_id}
+                  onClick={() => setEquipoNuevo(true)}
+                  title="Agregar equipo a este cliente"
+                >
+                  <Plus size={14} weight="bold" /> Equipo
+                </button>
+              </div>
+            </Campo>
+            <Campo etiqueta="Modalidad">
+              <select value={f.modalidad} onChange={set("modalidad")}>
+                {MODALIDADES.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Validez (días)">
+              <input
+                className="mono"
+                type="number"
+                min="1"
+                value={f.validez_dias}
+                onChange={set("validez_dias")}
+              />
+            </Campo>
+            <Campo etiqueta="Problema / motivo" completo>
+              <textarea rows={2} value={f.problema} onChange={set("problema")} placeholder="Ej: no enciende tras un corte de luz" />
+            </Campo>
+          </div>
+        </Panel>
+
+        <Panel titulo="Ítems del presupuesto">
+          {items.length === 0 ? (
+            <Vacio titulo="Sin ítems todavía" detalle="Agregá servicios o repuestos desde la lista de precios o a mano." />
+          ) : (
+            <div className="tabla-envoltura">
+              <table className="tabla">
+                <thead>
+                  <tr>
+                    <th>Descripción</th>
+                    <th>Tipo</th>
+                    <th>Origen</th>
+                    <th className="num">Cant</th>
+                    <th className="num">P. unit</th>
+                    <th className="num">Subtotal</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((it, i) => (
+                    <tr key={i}>
+                      <td className="celda-editar" style={{ minWidth: 190 }}>
+                        <input
+                          value={it.descripcion}
+                          onChange={(e) => cambiarItem(i, "descripcion", e.target.value)}
+                          placeholder="Descripción"
+                        />
+                      </td>
+                      <td className="celda-editar">
+                        <select value={it.tipo} onChange={(e) => cambiarItem(i, "tipo", e.target.value)}>
+                          <option value="servicio">Servicio</option>
+                          <option value="repuesto">Repuesto</option>
+                          <option value="insumo">Insumo</option>
+                        </select>
+                      </td>
+                      <td className="celda-editar">
+                        {it.tipo === "servicio" ? (
+                          <span className="dim">—</span>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <select
+                              value={it.origen}
+                              onChange={(e) => cambiarItem(i, "origen", e.target.value)}
+                            >
+                              <option value="taller">En taller</option>
+                              <option value="proveedor">A pedir</option>
+                            </select>
+                            {it.origen === "proveedor" && (
+                              <select
+                                value={it.proveedor}
+                                onChange={(e) => cambiarItem(i, "proveedor", e.target.value)}
+                              >
+                                {proveedores.length === 0 && <option value="">—</option>}
+                                {proveedores.map((p) => (
+                                  <option key={p.id} value={p.nombre}>
+                                    {p.nombre}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="celda-editar" style={{ width: 64 }}>
+                        <input
+                          className="mono"
+                          type="number"
+                          min="1"
+                          value={it.cantidad}
+                          onChange={(e) => cambiarItem(i, "cantidad", e.target.value)}
+                        />
+                      </td>
+                      <td className="celda-editar" style={{ width: 92 }}>
+                        <input
+                          className="mono"
+                          value={it.precio_unitario}
+                          onChange={(e) => cambiarItem(i, "precio_unitario", e.target.value)}
+                          placeholder="15000"
+                        />
+                      </td>
+                      <td className="num">{dinero((parseInt(it.cantidad, 10) || 1) * parseMoney(it.precio_unitario))}</td>
+                      <td style={{ textAlign: "right" }}>
+                        <button className="btn btn-enlace peligro" onClick={() => setItems((v) => v.filter((_, j) => j !== i))}>
+                          <Trash size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 8, margin: "12px 0", flexWrap: "wrap" }}>
+            <button className="btn" onClick={() => setSelector(true)}>
+              <MagnifyingGlass size={15} /> Desde la lista de precios
+            </button>
+            <button className="btn" onClick={agregarManual} disabled={!manual.descripcion.trim()}>
+              <Plus size={15} /> Agregar manual
+            </button>
+          </div>
+
+          <div className="rejilla">
+            <Campo etiqueta="Descripción (manual)">
+              <input
+                value={manual.descripcion}
+                onChange={(e) => setManual({ ...manual, descripcion: e.target.value })}
+                placeholder="Ej: cambio de pasta térmica"
+              />
+            </Campo>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <Campo etiqueta="Cant.">
+                <input
+                  className="mono"
+                  type="number"
+                  min="1"
+                  value={manual.cantidad}
+                  onChange={(e) => setManual({ ...manual, cantidad: e.target.value })}
+                />
+              </Campo>
+              <Campo etiqueta="Precio">
+                <input
+                  className="mono"
+                  value={manual.precio_unitario}
+                  onChange={(e) => setManual({ ...manual, precio_unitario: e.target.value })}
+                  placeholder="15000"
+                />
+              </Campo>
+            </div>
+          </div>
+
+          <div className="rejilla" style={{ marginBottom: 10 }}>
+            <AjusteEntrada
+              etiqueta="Descuento"
+              valor={ajuste.desc}
+              onCambio={(v) => setAjuste({ ...ajuste, desc: v })}
+            />
+            <AjusteEntrada
+              etiqueta="Aumento"
+              valor={ajuste.rec}
+              onCambio={(v) => setAjuste({ ...ajuste, rec: v })}
+            />
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gap: 5,
+              borderTop: "1px solid var(--borde)",
+              marginTop: 14,
+              paddingTop: 12,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span className="dim">SUBTOTAL</span>
+              <span className="mono">{dinero(subtotal)}</span>
+            </div>
+            {dAjuste.total > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="dim">Descuento</span>
+                <span className="mono" style={{ color: "var(--rojo)" }}>
+                  −{dinero(dAjuste.total)}{dAjuste.pct > 0 ? ` (${dAjuste.pct}%)` : ""}
+                </span>
+              </div>
+            )}
+            {rAjuste.total > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="dim">Aumento</span>
+                <span className="mono" style={{ color: "var(--ambar)" }}>
+                  +{dinero(rAjuste.total)}{rAjuste.pct > 0 ? ` (${rAjuste.pct}%)` : ""}
+                </span>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span className="dim">TOTAL</span>
+              <span className="mono" style={{ fontSize: 20, fontWeight: 700 }}>
+                {dinero(total)}
+              </span>
+            </div>
+          </div>
+        </Panel>
+      </div>
+
+      {selector && <SelectorPrecios onElegir={agregar} onCerrar={() => setSelector(false)} />}
+      {equipoNuevo && (
+        <Modal titulo="Nuevo equipo" onCerrar={() => setEquipoNuevo(false)}>
+          <EquipoForm inicial={null} onGuardar={crearEquipo} onCancelar={() => setEquipoNuevo(false)} />
         </Modal>
       )}
     </>

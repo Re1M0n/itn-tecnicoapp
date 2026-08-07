@@ -13,8 +13,8 @@ import { useRuta, navegar } from "./router.jsx";
 import { Toasts, toast } from "./components.jsx";
 import { Dashboard } from "./screens/dashboard.jsx";
 import { ClientesLista, ClienteDetalle } from "./screens/clientes.jsx";
-import { OrdenesLista, OrdenNueva, OrdenDetalle } from "./screens/ordenes.jsx";
-import { PresupuestosLista, PresupuestoNueva, PresupuestoDetalle } from "./screens/presupuestos.jsx";
+import { OrdenesLista, OrdenNueva, OrdenDetalle, OrdenEditar } from "./screens/ordenes.jsx";
+import { PresupuestosLista, PresupuestoNueva, PresupuestoDetalle, PresupuestoEditar } from "./screens/presupuestos.jsx";
 import { Tickets, Retiros } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
@@ -570,12 +570,16 @@ export default function App() {
   } else if (ruta.startsWith("/ordenes/nueva")) {
     const params = new URLSearchParams(ruta.split("?")[1] || "");
     pantalla = <OrdenNueva clienteInicial={params.get("cliente") || ""} />;
+  } else if (ruta.startsWith("/ordenes/") && ruta.split("/")[3] === "editar") {
+    pantalla = <OrdenEditar id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/ordenes/")) {
     pantalla = <OrdenDetalle id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/ordenes")) {
     pantalla = <OrdenesLista />;
   } else if (ruta.startsWith("/presupuestos/nueva")) {
     pantalla = <PresupuestoNueva />;
+  } else if (ruta.startsWith("/presupuestos/") && ruta.split("/")[3] === "editar") {
+    pantalla = <PresupuestoEditar id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/presupuestos/")) {
     pantalla = <PresupuestoDetalle id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/presupuestos")) {
