@@ -425,7 +425,11 @@ export function Panel({ titulo, acciones, children, cuerpo }) {
           {acciones}
         </div>
       )}
-      {cuerpo !== false && <div className="panel-cuerpo">{children}</div>}
+      {cuerpo !== false ? (
+        <div className="panel-cuerpo">{children}</div>
+      ) : (
+        children
+      )}
     </section>
   );
 }

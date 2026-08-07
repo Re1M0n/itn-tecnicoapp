@@ -3,7 +3,7 @@ import { api, dinero, fechaLinda, parseMoney, urlRecibo, urlTicketOrden } from "
 import { AjusteEntrada, Badge, Campo, Cargando, ClienteBuscador, EquipoForm, Modal, Pagina, Panel, Vacio, toast, valorAjuste } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import {
-  Wrench, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, FileText, ClipboardText,
+  Wrench, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, FileText, ClipboardText, PencilSimple,
 } from "@phosphor-icons/react";
 
 const MODALIDADES = ["En taller", "Servicio a domicilio", "Remoto"];
@@ -602,6 +602,11 @@ export function OrdenDetalle({ id }) {
   });
   const [editandoAjuste, setEditandoAjuste] = useState(false);
   const [proveedores, setProveedores] = useState([]);
+  const [editandoDatos, setEditandoDatos] = useState(false);
+  const [datos, setDatos] = useState(null);
+  const [equiposEdit, setEquiposEdit] = useState([]);
+  const [editandoItem, setEditandoItem] = useState(-1);
+  const [itemForm, setItemForm] = useState(null);
 
   const cargar = () =>
     api
@@ -664,6 +669,69 @@ export function OrdenDetalle({ id }) {
   const quitarItem = (idx) => {
     if (!confirm("¿Quitar este ítem?")) return;
     api.quitarItem(id, idx).then(cargar).catch((e) => toast(e.message, "error"));
+  };
+
+  const cargarEquiposEdit = (cid) => {
+    if (!cid) return setEquiposEdit([]);
+    api.cliente(cid).then((x) => setEquiposEdit(x.equipos || [])).catch(() => setEquiposEdit([]));
+  };
+
+  const abrirEditarDatos = () => {
+    setDatos({
+      cliente_id: o.cliente_id,
+      equipo_id: o.equipo_id || "",
+      modalidad: o.modalidad,
+      problema: o.problema || "",
+      diagnostico: o.diagnostico || "",
+      fecha_prometida: o.fecha_prometida || "",
+    });
+    cargarEquiposEdit(o.cliente_id);
+    setEditandoDatos(true);
+  };
+
+  const guardarDatos = async () => {
+    if (!datos.cliente_id) return toast("Elegí el cliente.", "error");
+    try {
+      await api.editarOrden(id, datos);
+      toast("Datos de la reparación actualizados.");
+      setEditandoDatos(false);
+      cargar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  const abrirItem = (i) => {
+    const it = d.items[i];
+    setItemForm({
+      descripcion: it.descripcion,
+      cantidad: String(it.cantidad),
+      precio_unitario: String(it.precio_unitario),
+      tipo: it.tipo || "servicio",
+      origen: it.origen || "",
+      proveedor: it.proveedor || "",
+    });
+    setEditandoItem(i);
+  };
+
+  const guardarItem = async (i) => {
+    const f = itemForm;
+    if (!(f?.descripcion || "").trim()) return toast("La descripción no puede quedar vacía.", "error");
+    try {
+      await api.editarItem(id, i, {
+        descripcion: (f?.descripcion || "").trim(),
+        cantidad: Math.max(1, parseInt(f?.cantidad, 10) || 1),
+        precio_unitario: parseMoney(f?.precio_unitario),
+        tipo: f?.tipo || "servicio",
+        origen: f?.origen || "",
+        proveedor: f?.proveedor || "",
+      });
+      toast("Ítem actualizado.");
+      setEditandoItem(-1);
+      cargar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
   };
 
   const guardarAdelanto = async () => {
@@ -732,7 +800,14 @@ export function OrdenDetalle({ id }) {
       />
 
       <div className="dos-col" style={{ marginBottom: 16 }}>
-        <Panel titulo="Información">
+        <Panel
+          titulo="Información"
+          acciones={
+            <button className="btn btn-mini" onClick={abrirEditarDatos} title="Editar cliente, equipo, problema y fechas">
+              <PencilSimple size={14} weight="bold" /> Editar datos
+            </button>
+          }
+        >
           <div className="info-grid">
             <div className="campo-dato">
               <div className="clave">Cliente</div>
@@ -906,36 +981,135 @@ export function OrdenDetalle({ id }) {
                 </tr>
               </thead>
               <tbody>
-                {d.items.map((it, i) => (
-                  <tr key={i}>
-                    <td className="dim mono">{i + 1}</td>
-                    <td>{it.descripcion}</td>
-                    <td>
-                      {it.tipo === "servicio" || !it.tipo ? (
-                        <span className="dim">Servicio</span>
-                      ) : (
-                        <Badge texto={it.tipo === "repuesto" ? "Repuesto" : "Insumo"} clase={it.tipo === "repuesto" ? "ambar" : "cielo"} />
-                      )}
-                    </td>
-                    <td>
-                      {it.origen === "taller" ? (
-                        <Badge texto="En taller" clase="verde" />
-                      ) : it.origen === "proveedor" ? (
-                        <span className="badge b-naranja">{it.proveedor ? `A pedir · ${it.proveedor}` : "A pedir"}</span>
-                      ) : (
-                        <span className="dim">—</span>
-                      )}
-                    </td>
-                    <td className="num">{it.cantidad}</td>
-                    <td className="num">{dinero(it.precio_unitario)}</td>
-                    <td className="num">{dinero(it.cantidad * it.precio_unitario)}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button className="btn btn-enlace peligro" onClick={() => quitarItem(i)}>
-                        <Trash size={14} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {d.items.map((it, i) =>
+                  editandoItem === i ? (
+                    <tr key={i}>
+                      <td className="dim mono">{i + 1}</td>
+                      <td className="celda-editar" style={{ minWidth: 180 }}>
+                        <input
+                          value={itemForm?.descripcion || ""}
+                          onChange={(e) => setItemForm({ ...itemForm, descripcion: e.target.value })}
+                          placeholder="Descripción"
+                          autoFocus
+                        />
+                      </td>
+                      <td className="celda-editar">
+                        <select
+                          value={itemForm?.tipo || "servicio"}
+                          onChange={(e) =>
+                            setItemForm({
+                              ...itemForm,
+                              tipo: e.target.value,
+                              ...(e.target.value === "servicio" ? { origen: "" } : {}),
+                            })
+                          }
+                        >
+                          <option value="servicio">Servicio</option>
+                          <option value="repuesto">Repuesto</option>
+                          <option value="insumo">Insumo</option>
+                        </select>
+                      </td>
+                      <td className="celda-editar">
+                        {itemForm?.tipo === "servicio" ? (
+                          <span className="dim">—</span>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <select
+                              value={itemForm?.origen || "taller"}
+                              onChange={(e) =>
+                                setItemForm({
+                                  ...itemForm,
+                                  origen: e.target.value,
+                                  ...(e.target.value === "taller"
+                                    ? { proveedor: "" }
+                                    : e.target.value === "proveedor" && !itemForm?.proveedor && proveedores[0]
+                                      ? { proveedor: proveedores[0].nombre }
+                                      : {}),
+                                })
+                              }
+                            >
+                              <option value="taller">En taller</option>
+                              <option value="proveedor">A pedir</option>
+                            </select>
+                            {itemForm?.origen === "proveedor" && (
+                              <select
+                                value={itemForm?.proveedor || ""}
+                                onChange={(e) => setItemForm({ ...itemForm, proveedor: e.target.value })}
+                              >
+                                {proveedores.length === 0 && <option value="">—</option>}
+                                {proveedores.map((p) => (
+                                  <option key={p.id} value={p.nombre}>
+                                    {p.nombre}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="celda-editar" style={{ width: 66 }}>
+                        <input
+                          className="mono"
+                          type="number"
+                          min="1"
+                          value={itemForm?.cantidad}
+                          onChange={(e) => setItemForm({ ...itemForm, cantidad: e.target.value })}
+                        />
+                      </td>
+                      <td className="celda-editar" style={{ width: 96 }}>
+                        <input
+                          className="mono"
+                          value={itemForm?.precio_unitario}
+                          onChange={(e) => setItemForm({ ...itemForm, precio_unitario: e.target.value })}
+                          placeholder="15000"
+                        />
+                      </td>
+                      <td className="num">
+                        {dinero((parseInt(itemForm?.cantidad, 10) || 1) * parseMoney(itemForm?.precio_unitario))}
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button className="btn btn-mini btn-primario" onClick={() => guardarItem(i)}>
+                          Guardar
+                        </button>{" "}
+                        <button className="btn btn-mini" onClick={() => setEditandoItem(-1)}>
+                          Cancelar
+                        </button>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={i}>
+                      <td className="dim mono">{i + 1}</td>
+                      <td>{it.descripcion}</td>
+                      <td>
+                        {it.tipo === "servicio" || !it.tipo ? (
+                          <span className="dim">Servicio</span>
+                        ) : (
+                          <Badge texto={it.tipo === "repuesto" ? "Repuesto" : "Insumo"} clase={it.tipo === "repuesto" ? "ambar" : "cielo"} />
+                        )}
+                      </td>
+                      <td>
+                        {it.origen === "taller" ? (
+                          <Badge texto="En taller" clase="verde" />
+                        ) : it.origen === "proveedor" ? (
+                          <span className="badge b-naranja">{it.proveedor ? `A pedir · ${it.proveedor}` : "A pedir"}</span>
+                        ) : (
+                          <span className="dim">—</span>
+                        )}
+                      </td>
+                      <td className="num">{it.cantidad}</td>
+                      <td className="num">{dinero(it.precio_unitario)}</td>
+                      <td className="num">{dinero(it.cantidad * it.precio_unitario)}</td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button className="btn btn-enlace" onClick={() => abrirItem(i)} title="Editar ítem">
+                          <PencilSimple size={14} />
+                        </button>{" "}
+                        <button className="btn btn-enlace peligro" onClick={() => quitarItem(i)}>
+                          <Trash size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                )}
               </tbody>
             </table>
           </div>
@@ -959,6 +1133,60 @@ export function OrdenDetalle({ id }) {
       </Panel>
 
       {selector && <SelectorPrecios onElegir={agregarItem} onCerrar={() => setSelector(false)} />}
+
+      {editandoDatos && datos && (
+        <Modal titulo={`Editar datos · ${id}`} onCerrar={() => setEditandoDatos(false)} ancho="620px">
+          <div className="rejilla">
+            <Campo etiqueta="Cliente *" completo>
+              <ClienteBuscador
+                valor={datos.cliente_id}
+                onElegir={(cid) => {
+                  setDatos({ ...datos, cliente_id: cid, equipo_id: "" });
+                  cargarEquiposEdit(cid);
+                }}
+              />
+            </Campo>
+            <Campo etiqueta="Equipo">
+              <select
+                value={datos.equipo_id}
+                onChange={(e) => setDatos({ ...datos, equipo_id: e.target.value })}
+                disabled={!datos.cliente_id}
+              >
+                <option value="">Sin equipo / no aplica</option>
+                {equiposEdit.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.tipo} {e.marca} {e.modelo} ({e.id})
+                  </option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Modalidad">
+              <select value={datos.modalidad} onChange={(e) => setDatos({ ...datos, modalidad: e.target.value })}>
+                {MODALIDADES.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Fecha prometida">
+              <input type="date" value={datos.fecha_prometida} onChange={(e) => setDatos({ ...datos, fecha_prometida: e.target.value })} />
+            </Campo>
+            <Campo etiqueta="Problema que trae el equipo" completo>
+              <textarea rows={2} value={datos.problema} onChange={(e) => setDatos({ ...datos, problema: e.target.value })} placeholder="Ej: no enciende tras un corte de luz" />
+            </Campo>
+            <Campo etiqueta="Diagnóstico / presupuesto" completo>
+              <textarea rows={2} value={datos.diagnostico} onChange={(e) => setDatos({ ...datos, diagnostico: e.target.value })} placeholder="Lo que encontrás al revisar (opcional)" />
+            </Campo>
+          </div>
+          <div className="modal-pie">
+            <button className="btn" onClick={() => setEditandoDatos(false)}>
+              Cancelar
+            </button>
+            <button className="btn btn-primario" onClick={guardarDatos}>
+              <PencilSimple size={15} /> Guardar cambios
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

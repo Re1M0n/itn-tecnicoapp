@@ -205,6 +205,71 @@ def quitar_item(db: DB, oid: str, indice: int) -> bool:
     return False
 
 
+def editar_item_orden(db: DB, oid: str, indice: int, descripcion: str, cantidad: int, precio_unitario: float, tipo: str, codigo: str = "", origen: str = "", proveedor: str = "") -> bool:
+    """Actualiza un ítem de la orden en su lugar (descripción, cantidad, precio…).
+
+    El stock se reconcilia: lo que consumía el ítem viejo vuelve al
+    inventario y lo que consume el nuevo se descuenta (si el ítem viejo y el
+    nuevo son el mismo repuesto, el efecto neto es la diferencia de cantidad).
+    Devuelve False si el índice no existe.
+    """
+    items = [dict(i) for i in db.orden_items(oid)]
+    if not (0 <= indice < len(items)):
+        return False
+    viejo = items[indice]
+    nuevo = {
+        "descripcion": descripcion,
+        "cantidad": max(1, int(cantidad)),
+        "precio_unitario": max(0.0, float(precio_unitario)),
+        "tipo": tipo,
+        "codigo": codigo or "",
+        "origen": origen or "",
+        "proveedor": proveedor or "",
+    }
+    restablecer_stock(db, [viejo])
+    _ajustar_stock(db, [nuevo], -1)
+    items[indice] = nuevo
+    db.guardar_items(oid, items)
+    return True
+
+
+def actualizar_orden(db: DB, oid: str, cliente_id: str, equipo_id: str, modalidad: str, problema: str, diagnostico: str, fecha_prometida: str) -> bool:
+    """Actualiza los datos de la reparación de una orden existente.
+
+    Sincroniza los equipos: el anterior vuelve a «En uso» (si estaba en el
+    taller) y el nuevo pasa a «En taller». En órdenes entregadas o
+    canceladas no se toca el estado de los equipos.
+    """
+    o = db.orden(oid)
+    if not o:
+        return False
+    cambios = {
+        "cliente_id": cliente_id,
+        "equipo_id": equipo_id,
+        "modalidad": modalidad,
+        "problema": problema,
+        "diagnostico": diagnostico,
+        "fecha_prometida": fecha_prometida,
+    }
+    # Solo se registra en el historial si algo cambió de verdad.
+    if any(o[k] != v for k, v in cambios.items()):
+        hist = json.loads(o["historial"] or "[]")
+        hist.append(f"{ahora()} · Datos de la reparación editados")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("ordenes", "id", oid, cambios)
+    if equipo_id != o["equipo_id"] and o["estado"] not in ("Entregado", "Cancelado"):
+        viejo = db.equipo(o["equipo_id"]) if o["equipo_id"] else None
+        if viejo and viejo["estado"] in ("En taller", "Listo para retirar"):
+            db.actualizar("equipos", "id", viejo["id"], {"estado": "En uso"})
+        nuevo = db.equipo(equipo_id) if equipo_id else None
+        if nuevo and nuevo["estado"] == "En uso":
+            # El equipo acompaña el estado de la orden: si está lista para
+            # retirar, el equipo queda «Listo para retirar».
+            estado_equipo = "Listo para retirar" if o["estado"] == "Listo" else "En taller"
+            db.actualizar("equipos", "id", equipo_id, {"estado": estado_equipo})
+    return True
+
+
 def total_orden(db: DB, oid: str) -> float:
     return db.total_orden(oid)
 

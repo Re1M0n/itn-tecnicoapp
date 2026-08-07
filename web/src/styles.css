@@ -2002,6 +2002,31 @@ a:hover {
   background: var(--acento-fondo);
 }
 
+/* edición inline de ítems en el detalle (celdas con inputs/selects) */
+.celda-editar input,
+.celda-editar select {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--fondo-campo);
+  border: 1px solid var(--borde2);
+  color: var(--texto);
+  border-radius: 7px;
+  padding: 5px 8px;
+  transition:
+    border-color 0.2s var(--curva),
+    box-shadow 0.2s var(--curva),
+    background 0.2s var(--curva);
+}
+.celda-editar input:focus,
+.celda-editar select:focus {
+  outline: none;
+  border-color: var(--acento-borde);
+  background: var(--bg);
+  box-shadow: 0 0 0 3px var(--acento-anillo);
+}
+
 /* precios: precio editable */
 .precio-editable {
   display: inline-flex;
