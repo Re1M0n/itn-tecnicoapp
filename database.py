@@ -229,7 +229,11 @@ class DB:
         if self.motor == "sqlite":
             self._ruta_archivo = Path(self.ruta)
             self._ruta_archivo.parent.mkdir(parents=True, exist_ok=True)
-            self.conn = sqlite3.connect(self._ruta_archivo)
+            # FastAPI (uvicorn) atiende cada petición en un hilo del pool y la
+            # dependencia get_db puede correr en un hilo distinto al endpoint.
+            # La conexión es por-request (se cierra al terminar), así que
+            # compartirla entre hilos no tiene riesgo de concurrencia real.
+            self.conn = sqlite3.connect(self._ruta_archivo, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA foreign_keys = ON")
             self.conn.executescript(_esquema("sqlite"))
