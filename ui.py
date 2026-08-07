@@ -101,15 +101,31 @@ def fmt_money(v: float) -> str:
 def parse_monto(t) -> float:
     """Convierte cualquier formato de precio a float.
 
-    Acepta '15000', '12.500,50', '$ 1.250.000', '15000.00' (Excel), '12,5'.
+    Acepta formato argentino y de EE.UU./Excel:
+      '15000', '12.500,50' (AR), '12,500.50' (US), '$ 1.250.000',
+      '15000.00' (Excel), '12,5', '1,234,567.89' (US).
+    Regla: con dos separadores, el último es el decimal; con uno solo y
+    exactamente 3 dígitos después, es separador de miles.
     """
     t = str(t).strip()
     t = t.replace("$", "").replace("ARS", "").replace("USD", "").replace(" ", "")
     t = t.replace("'", "").replace("_", "").strip()
     if not t:
         raise ValueError("monto vacío")
-    if "," in t:
-        t = t.replace(".", "").replace(",", ".")
+    if "," in t and "." in t:
+        # Dos separadores: el ÚLTIMO es el decimal (12.500,50 AR o 12,500.50 US)
+        if t.rfind(",") > t.rfind("."):
+            t = t.replace(".", "").replace(",", ".")
+        else:
+            t = t.replace(",", "")
+    elif t.count(",") > 1:
+        t = t.replace(",", "")  # 1,234,567 → miles
+    elif "," in t:
+        parte_dec = t.rsplit(",", 1)[1]
+        if parte_dec.isdigit() and len(parte_dec) == 3:
+            t = t.replace(",", "")  # 12,500 → miles (US)
+        else:
+            t = t.replace(",", ".")  # 12,5 → decimal
     elif t.count(".") == 1:
         parte_dec = t.rsplit(".", 1)[1]
         if parte_dec.isdigit() and len(parte_dec) == 3:
