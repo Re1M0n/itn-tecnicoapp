@@ -547,8 +547,8 @@ function ImportarModal({ onCerrar, alImportar }) {
         Reemplazar toda la lista (si no, los códigos repetidos se actualizan)
       </label>
       {resultado && resultado.errores && resultado.errores.length > 0 && (
-        <div className="panel" style={{ borderColor: "#7f1d1d", padding: "8px 12px" }}>
-          <div style={{ color: "#fca5a5", fontWeight: 600, marginBottom: 4 }}>
+        <div className="panel" style={{ borderColor: "var(--rojo)", padding: "8px 12px" }}>
+          <div style={{ color: "var(--rojo)", fontWeight: 600, marginBottom: 4 }}>
             Se importaron {resultado.importados}, con {resultado.errores.length} avisos:
           </div>
           <ul className="dim" style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>

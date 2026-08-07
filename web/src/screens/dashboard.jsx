@@ -42,7 +42,7 @@ export function Dashboard() {
       <div className="tablero">
         {tarjetas.map((t) => (
           <div className="tarjeta" key={t.l}>
-            <div className="numero">
+            <div className={`numero${t.c ? " " + t.c : ""}`}>
               {t.n}
             </div>
             <div className="rotulo">
@@ -53,7 +53,7 @@ export function Dashboard() {
       </div>
 
       {haySinStock && (
-        <section className="panel" style={{ borderColor: "#b45309", marginBottom: 16 }}>
+        <section className="panel" style={{ borderColor: "var(--ambar)", marginBottom: 16 }}>
           <div className="panel-cab">
             <strong style={{ color: "var(--ambar)" }}>
               <WarningCircle size={16} weight="bold" style={{ verticalAlign: -2, marginRight: 6 }} />

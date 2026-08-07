@@ -157,7 +157,7 @@ function SelectorPrecios({ onElegir, onCerrar }) {
                     gap: 10,
                     padding: "8px 14px",
                     cursor: "pointer",
-                    borderBottom: "1px solid #151d26",
+                    borderBottom: "1px solid var(--borde)",
                   }}
                   onClick={() => onElegir(p)}
                 >

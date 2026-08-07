@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { api, setSesion, setToken, urlLogo } from "./api.js";
+import { api, setSesion, setToken, urlLogo, haySesion } from "./api.js";
+import {
+  CLAVE_TEMA,
+  CLAVE_ACENTO,
+  temaInicial,
+  aplicarTema,
+  acentoInicial,
+  aplicarAcento,
+  ACENTOS,
+} from "./tema.js";
 import { useRuta, navegar } from "./router.jsx";
 import { Toasts, toast } from "./components.jsx";
 import { Dashboard } from "./screens/dashboard.jsx";
@@ -12,8 +21,59 @@ import { Datos } from "./screens/datos.jsx";
 import { Knowledge } from "./screens/knowledge.jsx";
 import {
   SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
-  List, X, Storefront, SignOut, FolderSimple,
+  List, X, Storefront, SignOut, FolderSimple, Sun, Moon,
 } from "@phosphor-icons/react";
+
+// Selector de tema: sol en modo noche (cambia a día) y luna en modo día.
+function TemaToggle({ tema, cambiar, icono = false, etiqueta = false }) {
+  const noche = tema !== "claro";
+  const accion = noche ? "Cambiar a modo día" : "Cambiar a modo noche";
+  return (
+    <button
+      type="button"
+      className={`tema-toggle${icono ? " icono" : ""}`}
+      onClick={cambiar}
+      title={accion}
+      aria-label={accion}
+    >
+      <span className="tema-ico" aria-hidden="true">
+        <Sun className="tema-sol" size={icono ? 19 : 17} weight="bold" />
+        <Moon className="tema-luna" size={icono ? 19 : 17} weight="bold" />
+      </span>
+      {etiqueta && <span>{noche ? "Modo día" : "Modo noche"}</span>}
+    </button>
+  );
+}
+
+// Selector de color de acento: puntos con el color de cada paleta.
+function AcentoPicker({ acento, cambiar }) {
+  return (
+    <div className="acento-picker" role="radiogroup" aria-label="Color de acento">
+      {ACENTOS.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          role="radio"
+          aria-checked={acento === a.id}
+          aria-label={`Acento ${a.nombre}`}
+          title={a.nombre}
+          className={`acento-punto${acento === a.id ? " activo" : ""}`}
+          style={{ "--punto": a.color }}
+          onClick={() => cambiar(a.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AcentoBloque({ acento, cambiar }) {
+  return (
+    <div className="acento-bloque">
+      <span className="acento-titulo">Acento de color</span>
+      <AcentoPicker acento={acento} cambiar={cambiar} />
+    </div>
+  );
+}
 
 // Reescala una imagen a 256x256 (manteniendo proporción, centrada sobre
 // fondo transparente) usando el canvas del navegador. Devuelve un PNG.
@@ -66,7 +126,7 @@ function Marca({ nombre, tagline, config, compacto = false }) {
   );
 }
 
-function Login({ config, alEntrar }) {
+function Login({ config, alEntrar, tema, cambiar }) {
   const [u, setU] = useState("");
   const [c, setC] = useState("");
   const [err, setErr] = useState("");
@@ -90,6 +150,9 @@ function Login({ config, alEntrar }) {
 
   return (
     <div className="login">
+      <div className="login-tema">
+        <TemaToggle tema={tema} cambiar={cambiar} icono />
+      </div>
       <form className="login-caja" onSubmit={entrar}>
         <section className="panel">
           <div className="panel-cab">
@@ -119,7 +182,7 @@ function Login({ config, alEntrar }) {
                 autoComplete="current-password"
               />
             </label>
-            {err && <span style={{ color: "#f87171", fontSize: 13 }}>{err}</span>}
+            {err && <span style={{ color: "var(--rojo)", fontSize: 13 }}>{err}</span>}
             <button
               className="btn btn-primario"
               type="submit"
@@ -135,7 +198,7 @@ function Login({ config, alEntrar }) {
   );
 }
 
-function Setup({ config, alCompletar }) {
+function Setup({ config, alCompletar, tema, cambiar }) {
   const [nombre, setNombre] = useState(config.nombre || "");
   const [tagline, setTagline] = useState(config.tagline || "");
   const [telefono, setTelefono] = useState("");
@@ -206,6 +269,9 @@ function Setup({ config, alCompletar }) {
 
   return (
     <div className="login">
+      <div className="login-tema">
+        <TemaToggle tema={tema} cambiar={cambiar} icono />
+      </div>
       <form className="login-caja" onSubmit={guardar}>
         <section className="panel">
           <div className="panel-cab">
@@ -311,7 +377,7 @@ function Setup({ config, alCompletar }) {
                 </label>
               </div>
             </div>
-            {err && <span style={{ color: "#f87171", fontSize: 13 }}>{err}</span>}
+            {err && <span style={{ color: "var(--rojo)", fontSize: 13 }}>{err}</span>}
             <button
               className="btn btn-primario"
               type="submit"
@@ -411,12 +477,56 @@ export default function App() {
   const [setupPendiente, setSetupPendiente] = useState(false);
   const [config, setConfig] = useState({ nombre: "Tecnicoapp", tagline: "" });
   const [drawer, setDrawer] = useState(false);
+  const [tema, setTema] = useState(temaInicial);
+  const [acento, setAcento] = useState(acentoInicial);
+
+  useEffect(() => {
+    aplicarTema(tema);
+    try {
+      localStorage.setItem(CLAVE_TEMA, tema);
+    } catch {
+      /* sin localStorage */
+    }
+  }, [tema]);
+
+  useEffect(() => {
+    aplicarAcento(acento);
+    try {
+      localStorage.setItem(CLAVE_ACENTO, acento);
+    } catch {
+      /* sin localStorage */
+    }
+  }, [acento]);
+
+  const cambiarTema = () => {
+    const nuevo = tema === "oscuro" ? "claro" : "oscuro";
+    setTema(nuevo); // se aplica al instante en este dispositivo
+    // Se guarda como preferencia de instalación solo con sesión: en la
+    // pantalla de login el toggle es local (no hay sesión todavía).
+    if (haySesion()) {
+      api.setTema(nuevo).catch(() => {
+        toast("No se pudo guardar el modo día/noche en la instalación.", "error");
+      });
+    }
+  };
+  const cambiarAcento = (a) => {
+    if (a === acento) return; // ya está elegido
+    setAcento(a); // se aplica al instante en este dispositivo
+    api.setAcento(a).catch(() => {
+      toast("No se pudo guardar el color en la instalación.", "error");
+    });
+  };
 
   useEffect(() => {
     api
       .auth()
       .then((r) => {
         setConfig(r.config || config);
+        // El acento y el modo día/noche son preferencias de instalación:
+        // si la base ya tiene valor, vale en todos los dispositivos (pisa
+        // la preferencia local de este navegador).
+        if (r.config?.acento) setAcento(r.config.acento);
+        if (r.config?.tema) setTema(r.config.tema);
         if (r.autenticado) {
           setAutenticado(true);
           setSetupPendiente(!!r.setup_pendiente);
@@ -446,7 +556,7 @@ export default function App() {
 
   if (!listo) return null;
   if (!autenticado)
-    return <Login config={config} alEntrar={(r) => {
+    return <Login config={config} tema={tema} cambiar={cambiarTema} alEntrar={(r) => {
       setConfig(r.config || config);
       setAutenticado(true);
       setSetupPendiente(!!r.setup_pendiente);
@@ -455,6 +565,8 @@ export default function App() {
     return (
       <Setup
         config={config}
+        tema={tema}
+        cambiar={cambiarTema}
         alCompletar={(cfg) => {
           setConfig(cfg || config);
           setSetupPendiente(false);
@@ -519,23 +631,30 @@ export default function App() {
             ))}
           </div>
         ))}
-        <Salir />
+        <div className="lateral-pie">
+          <TemaToggle tema={tema} cambiar={cambiarTema} etiqueta />
+          <AcentoBloque acento={acento} cambiar={cambiarAcento} />
+          <Salir />
+        </div>
       </aside>
 
       {/* topbar móvil + hamburguesa */}
       <div className="topbar-movil">
         <Logo config={config} compacto />
-        <button
-          className={`btn-burger${drawer ? " abierto" : ""}`}
-          onClick={() => setDrawer((v) => !v)}
-          aria-label={drawer ? "Cerrar menú" : "Abrir menú"}
-          aria-expanded={drawer}
-        >
-          <span className="burger-iconos" aria-hidden="true">
-            <List className="burger-abrir" size={20} weight="bold" />
-            <X className="burger-cerrar" size={20} weight="bold" />
-          </span>
-        </button>
+        <div className="topbar-acciones">
+          <TemaToggle tema={tema} cambiar={cambiarTema} icono />
+          <button
+            className={`btn-burger${drawer ? " abierto" : ""}`}
+            onClick={() => setDrawer((v) => !v)}
+            aria-label={drawer ? "Cerrar menú" : "Abrir menú"}
+            aria-expanded={drawer}
+          >
+            <span className="burger-iconos" aria-hidden="true">
+              <List className="burger-abrir" size={20} weight="bold" />
+              <X className="burger-cerrar" size={20} weight="bold" />
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* drawer móvil con la navegación completa */}
@@ -571,7 +690,11 @@ export default function App() {
             </div>
           ));
         })()}
-        <Salir i={13} />
+        <div className="lateral-pie">
+          <TemaToggle tema={tema} cambiar={cambiarTema} etiqueta />
+          <AcentoBloque acento={acento} cambiar={cambiarAcento} />
+          <Salir i={13} />
+        </div>
       </aside>
 
       <main className="contenido">

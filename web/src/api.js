@@ -69,6 +69,9 @@ export const api = {
   setup: (d) => req("POST", "/setup", d),
   subirLogo: (fd) => req("POST", "/logo", fd),
   borrarLogo: () => req("DELETE", "/logo"),
+  // preferencias de instalación (acento y modo día/noche, valen en todos los dispositivos)
+  setAcento: (acento) => req("PUT", "/config/acento", { acento }),
+  setTema: (tema) => req("PUT", "/config/tema", { tema }),
   resumen: () => req("GET", "/resumen"),
 
   // clientes

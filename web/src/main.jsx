@@ -13,5 +13,11 @@ import "@fontsource/geist-mono/latin-600.css";
 import "@fontsource/geist-mono/latin-700.css";
 
 import "./styles.css";
+import { temaInicial, aplicarTema, acentoInicial, aplicarAcento } from "./tema.js";
+
+// Aplicar el tema y el acento antes del primer render para evitar parpadeo.
+// Preferencias guardadas, si no las del sistema (por defecto: noche + cian).
+aplicarTema(temaInicial());
+aplicarAcento(acentoInicial());
 
 createRoot(document.getElementById("root")).render(<App />);

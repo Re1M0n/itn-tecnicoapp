@@ -100,7 +100,7 @@ export function OrdenesLista({ estado = "activas" }) {
                       <Badge texto={o.estado} />
                     </td>
                     <td className="num">{dinero(o.total)}</td>
-                    <td className="num" style={{ color: o.saldo > 0 ? "#fbbf24" : "#34d399" }}>
+                    <td className="num" style={{ color: o.saldo > 0 ? "var(--ambar)" : "var(--verde)" }}>
                       {dinero(o.saldo)}
                     </td>
                   </tr>
@@ -161,7 +161,7 @@ function SelectorPrecios({ onElegir, onCerrar }) {
                     gap: 10,
                     padding: "8px 14px",
                     cursor: "pointer",
-                    borderBottom: "1px solid #151d26",
+                    borderBottom: "1px solid var(--borde)",
                   }}
                   onClick={() => onElegir(p)}
                 >
@@ -699,7 +699,7 @@ export function OrdenDetalle({ id }) {
             </div>
             <div className="campo-dato">
               <div className="clave">Saldo a abonar</div>
-              <div className="valor grande mono" style={{ color: saldo > 0 ? "#fbbf24" : "#34d399" }}>
+              <div className="valor grande mono" style={{ color: saldo > 0 ? "var(--ambar)" : "var(--verde)" }}>
                 {dinero(saldo)}
               </div>
             </div>
