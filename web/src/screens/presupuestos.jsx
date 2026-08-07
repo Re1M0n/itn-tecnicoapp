@@ -3,7 +3,7 @@ import { api, dinero, fechaLinda, parseMoney, urlPresupuesto } from "../api.js";
 import { AjusteEntrada, Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Panel, Vacio, toast, valorAjuste } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import {
-  Receipt, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, ArrowRight, ClipboardText,
+  Receipt, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, ArrowRight, ClipboardText, PencilSimple,
 } from "@phosphor-icons/react";
 
 const MODALIDADES = ["En taller", "Servicio a domicilio", "Remoto"];
@@ -541,6 +541,9 @@ export function PresupuestoDetalle({ id }) {
   });
   const [editandoAjuste, setEditandoAjuste] = useState(false);
   const [proveedores, setProveedores] = useState([]);
+  const [editandoDatos, setEditandoDatos] = useState(false);
+  const [datos, setDatos] = useState(null);
+  const [equiposEdit, setEquiposEdit] = useState([]);
 
   const cargar = () =>
     api
@@ -622,6 +625,38 @@ export function PresupuestoDetalle({ id }) {
     }
   };
 
+  const cargarEquiposEdit = (cid) => {
+    if (!cid) return setEquiposEdit([]);
+    api.cliente(cid).then((x) => setEquiposEdit(x.equipos || [])).catch(() => setEquiposEdit([]));
+  };
+
+  const abrirEditarDatos = () => {
+    setDatos({
+      cliente_id: p.cliente_id,
+      equipo_id: p.equipo_id || "",
+      modalidad: p.modalidad,
+      problema: p.problema || "",
+      validez_dias: String(p.validez_dias ?? 30),
+    });
+    cargarEquiposEdit(p.cliente_id);
+    setEditandoDatos(true);
+  };
+
+  const guardarDatos = async () => {
+    if (!datos.cliente_id) return toast("Elegí el cliente.", "error");
+    try {
+      await api.editarPresupuesto(id, {
+        ...datos,
+        validez_dias: parseInt(datos.validez_dias, 10) || 30,
+      });
+      toast("Datos del presupuesto actualizados.");
+      setEditandoDatos(false);
+      cargar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
   const convertir = async () => {
     if (!confirm(`¿Crear la orden de reparación a partir de ${id}?`)) return;
     try {
@@ -673,7 +708,14 @@ export function PresupuestoDetalle({ id }) {
       />
 
       <div className="dos-col" style={{ marginBottom: 16 }}>
-        <Panel titulo="Información">
+        <Panel
+          titulo="Información"
+          acciones={
+            <button className="btn btn-mini" onClick={abrirEditarDatos} title="Editar cliente, equipo, modalidad, problema y validez">
+              <PencilSimple size={14} weight="bold" /> Editar datos
+            </button>
+          }
+        >
           <div className="info-grid">
             <div className="campo-dato">
               <div className="clave">Cliente</div>
@@ -869,6 +911,63 @@ export function PresupuestoDetalle({ id }) {
       </Panel>
 
       {selector && <SelectorPrecios onElegir={agregarItem} onCerrar={() => setSelector(false)} />}
+
+      {editandoDatos && datos && (
+        <Modal titulo={`Editar datos · ${id}`} onCerrar={() => setEditandoDatos(false)} ancho="620px">
+          <div className="rejilla">
+            <Campo etiqueta="Cliente *" completo>
+              <ClienteBuscador
+                valor={datos.cliente_id}
+                onElegir={(cid) => {
+                  setDatos({ ...datos, cliente_id: cid, equipo_id: "" });
+                  cargarEquiposEdit(cid);
+                }}
+              />
+            </Campo>
+            <Campo etiqueta="Equipo">
+              <select
+                value={datos.equipo_id}
+                onChange={(e) => setDatos({ ...datos, equipo_id: e.target.value })}
+                disabled={!datos.cliente_id}
+              >
+                <option value="">Sin equipo / no aplica</option>
+                {equiposEdit.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.tipo} {e.marca} {e.modelo} ({e.id})
+                  </option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Modalidad">
+              <select value={datos.modalidad} onChange={(e) => setDatos({ ...datos, modalidad: e.target.value })}>
+                {MODALIDADES.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Validez (días)">
+              <input
+                className="mono"
+                type="number"
+                min="1"
+                value={datos.validez_dias}
+                onChange={(e) => setDatos({ ...datos, validez_dias: e.target.value })}
+              />
+            </Campo>
+            <Campo etiqueta="Problema / motivo" completo>
+              <textarea rows={2} value={datos.problema} onChange={(e) => setDatos({ ...datos, problema: e.target.value })} placeholder="Ej: no enciende tras un corte de luz" />
+            </Campo>
+          </div>
+          <div className="modal-pie">
+            <button className="btn" onClick={() => setEditandoDatos(false)}>
+              Cancelar
+            </button>
+            <button className="btn btn-primario" onClick={guardarDatos}>
+              <PencilSimple size={15} /> Guardar cambios
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

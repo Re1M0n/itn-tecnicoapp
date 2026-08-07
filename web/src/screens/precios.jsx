@@ -41,12 +41,16 @@ export function Precios() {
 
   const editarPrecio = async (p, valor) => {
     try {
+      // Se mandan TODOS los campos: editar el precio inline no debe resetear
+      // el stock ni el proveedor del ítem (bug histórico).
       await api.editarPrecio(p.id, {
         codigo: p.codigo || "",
         descripcion: p.descripcion,
         categoria: p.categoria,
         precio: parseMoney(valor),
         unidad: p.unidad || "servicio",
+        stock: p.stock ?? -1,
+        proveedor: p.proveedor || "",
       });
       toast(`Precio de ${p.descripcion.slice(0, 40)} actualizado.`);
       cargar(q, cat);
@@ -234,7 +238,16 @@ export function Precios() {
       {importar && <ImportarModal onCerrar={() => setImportar(false)} alImportar={() => { cargar("", ""); api.categoriasPrecio().then(setCats).catch(() => {}); }} />}
       {provModal && (
         <Modal titulo="Proveedores" onCerrar={() => setProvModal(false)}>
-          <ProveedoresModal proveedores={proveedores} alCambiar={cargarProveedores} onCerrar={() => setProvModal(false)} />
+          <ProveedoresModal
+            proveedores={proveedores}
+            // Al renombrar/quitar, los badges «Pend. proveedor · X» de la lista
+            // también deben refrescarse (el backend actualiza las referencias).
+            alCambiar={() => {
+              cargarProveedores();
+              cargar(q, cat);
+            }}
+            onCerrar={() => setProvModal(false)}
+          />
         </Modal>
       )}
       {nuevo && (
@@ -355,6 +368,8 @@ function PrecioEditable({ p, onGuardar }) {
 
 function ProveedoresModal({ proveedores, alCambiar, onCerrar }) {
   const [nombre, setNombre] = useState("");
+  const [editando, setEditando] = useState(null);
+  const [nombreEdit, setNombreEdit] = useState("");
 
   const agregar = async () => {
     if (!nombre.trim()) return toast("Escribí el nombre del proveedor.", "error");
@@ -362,6 +377,18 @@ function ProveedoresModal({ proveedores, alCambiar, onCerrar }) {
       await api.crearProveedor(nombre.trim());
       setNombre("");
       toast("Proveedor agregado.");
+      alCambiar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  const guardar = async (pid) => {
+    if (!nombreEdit.trim()) return toast("Escribí el nombre del proveedor.", "error");
+    try {
+      await api.editarProveedor(pid, nombreEdit.trim());
+      setEditando(null);
+      toast("Proveedor renombrado.");
       alCambiar();
     } catch (e) {
       toast(e.message, "error");
@@ -403,23 +430,59 @@ function ProveedoresModal({ proveedores, alCambiar, onCerrar }) {
             Sin proveedores todavía.
           </p>
         )}
-        {proveedores.map((p) => (
-          <div
-            key={p.id}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              padding: "8px 2px",
-              borderBottom: "1px solid var(--borde)",
-            }}
-          >
-            <span>{p.nombre}</span>
-            <button className="btn btn-enlace peligro" onClick={() => borrar(p)}>
-              <Trash size={14} /> Quitar
-            </button>
-          </div>
-        ))}
+        {proveedores.map((p) =>
+          editando === p.id ? (
+            <div
+              key={p.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 2px",
+                borderBottom: "1px solid var(--borde)",
+              }}
+            >
+              <input
+                autoFocus
+                value={nombreEdit}
+                onChange={(e) => setNombreEdit(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && guardar(p.id)}
+                style={{ flex: 1 }}
+              />
+              <button className="btn btn-mini btn-primario" onClick={() => guardar(p.id)}>
+                Guardar
+              </button>
+              <button className="btn btn-mini" onClick={() => setEditando(null)}>
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <div
+              key={p.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "8px 2px",
+                borderBottom: "1px solid var(--borde)",
+              }}
+            >
+              <span>{p.nombre}</span>
+              <span style={{ display: "flex", gap: 4 }}>
+                <button className="btn btn-enlace" onClick={() => {
+                  setNombreEdit(p.nombre);
+                  setEditando(p.id);
+                }} title="Renombrar proveedor">
+                  <PencilSimple size={14} /> Renombrar
+                </button>
+                <button className="btn btn-enlace peligro" onClick={() => borrar(p)}>
+                  <Trash size={14} /> Quitar
+                </button>
+              </span>
+            </div>
+          )
+        )}
       </div>
       <div className="modal-pie" style={{ padding: 0, border: "none", marginTop: 4 }}>
         <button className="btn" onClick={onCerrar}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, setSesion, setToken, urlLogo, haySesion } from "./api.js";
+import { api, setSesion, setToken, urlLogo, haySesion, redimensionarLogo } from "./api.js";
 import {
   CLAVE_TEMA,
   CLAVE_ACENTO,
@@ -73,33 +73,6 @@ function AcentoBloque({ acento, cambiar }) {
       <AcentoPicker acento={acento} cambiar={cambiar} />
     </div>
   );
-}
-
-// Reescala una imagen a 256x256 (manteniendo proporción, centrada sobre
-// fondo transparente) usando el canvas del navegador. Devuelve un PNG.
-function redimensionarLogo(archivo) {
-  return new Promise((resolver, rechazar) => {
-    const img = new Image();
-    img.onload = () => {
-      const T = 256;
-      const canvas = document.createElement("canvas");
-      canvas.width = T;
-      canvas.height = T;
-      const ctx = canvas.getContext("2d");
-      const escala = Math.min(T / img.width, T / img.height);
-      const w = Math.round(img.width * escala);
-      const h = Math.round(img.height * escala);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(img, (T - w) / 2, (T - h) / 2, w, h);
-      canvas.toBlob((blob) => {
-        if (blob) resolver(blob);
-        else rechazar(new Error("No se pudo generar el logo."));
-      }, "image/png");
-    };
-    img.onerror = () => rechazar(new Error("No se pudo leer la imagen."));
-    img.src = URL.createObjectURL(archivo);
-  });
 }
 
 function LogoImg({ tam = "caja" }) {

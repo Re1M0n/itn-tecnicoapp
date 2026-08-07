@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { api, fechaLinda, hoy, urlTicketRetiro } from "../api.js";
 import { Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Prioridad, Vacio, toast } from "../components.jsx";
-import { Ticket, Truck, Plus, Printer, Trash, ArrowCounterClockwise } from "@phosphor-icons/react";
+import { Ticket, Truck, Plus, Printer, Trash, ArrowCounterClockwise, PencilSimple } from "@phosphor-icons/react";
 
 /* ============================================================ tickets ==== */
 export function Tickets() {
   const [pest, setPest] = useState("abiertos");
   const [lista, setLista] = useState(null);
   const [modal, setModal] = useState(false);
+  const [editando, setEditando] = useState(null);
   const [avanceDe, setAvanceDe] = useState(null);
   const [textoAvance, setTextoAvance] = useState("");
 
@@ -59,6 +60,13 @@ export function Tickets() {
     await api.crearTicket(f);
     setModal(false);
     toast("Ticket creado.");
+    cargar();
+  };
+
+  const guardarEdicion = async (f) => {
+    await api.editarTicket(editando.id, f);
+    setEditando(null);
+    toast("Ticket actualizado.");
     cargar();
   };
 
@@ -166,6 +174,9 @@ export function Tickets() {
                     Cerrar ticket
                   </button>
                 )}
+                <button className="btn btn-mini" onClick={() => setEditando(t)}>
+                  <PencilSimple size={14} /> Editar
+                </button>
                 <button className="btn btn-mini" onClick={() => setAvanceDe(t)}>
                   <ArrowCounterClockwise size={14} /> Agregar avance
                 </button>
@@ -180,6 +191,12 @@ export function Tickets() {
       {modal && (
         <Modal titulo="Nuevo ticket" onCerrar={() => setModal(false)}>
           <TicketForm onGuardar={crear} onCancelar={() => setModal(false)} />
+        </Modal>
+      )}
+
+      {editando && (
+        <Modal titulo={`Editar ticket · ${editando.id}`} onCerrar={() => setEditando(null)}>
+          <TicketForm inicial={editando} onGuardar={guardarEdicion} onCancelar={() => setEditando(null)} />
         </Modal>
       )}
 
@@ -208,8 +225,15 @@ export function Tickets() {
   );
 }
 
-function TicketForm({ onGuardar, onCancelar }) {
-  const [f, setF] = useState({ cliente_id: "", asunto: "", modo: "Remoto", prioridad: "Media", descripcion: "", sesion_remota: "" });
+function TicketForm({ inicial, onGuardar, onCancelar }) {
+  const [f, setF] = useState({
+    cliente_id: inicial?.cliente_id || "",
+    asunto: inicial?.asunto || "",
+    modo: inicial?.modo || "Remoto",
+    prioridad: inicial?.prioridad || "Media",
+    descripcion: inicial?.descripcion || "",
+    sesion_remota: inicial?.sesion_remota || "",
+  });
   const [enviando, setEnviando] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
@@ -266,7 +290,7 @@ function TicketForm({ onGuardar, onCancelar }) {
           Cancelar
         </button>
         <button className="btn btn-primario" onClick={guardar} disabled={enviando}>
-          Crear ticket
+          {inicial ? "Guardar cambios" : "Crear ticket"}
         </button>
       </div>
     </>
@@ -278,6 +302,7 @@ export function Retiros() {
   const [pest, setPest] = useState("pendientes");
   const [lista, setLista] = useState(null);
   const [modal, setModal] = useState(false);
+  const [editando, setEditando] = useState(null);
 
   const cargar = (e = pest) => {
     setPest(e);
@@ -314,6 +339,13 @@ export function Retiros() {
     await api.crearRetiro(f);
     setModal(false);
     toast(f.tipo === "Retiro" ? "Retiro programado." : "Entrega programada.");
+    cargar();
+  };
+
+  const guardarEdicion = async (f) => {
+    await api.editarRetiro(editando.id, f);
+    setEditando(null);
+    toast("Retiro actualizado.");
     cargar();
   };
 
@@ -404,6 +436,9 @@ export function Retiros() {
                           </a>
                         </>
                       )}
+                      <button className="btn btn-enlace" onClick={() => setEditando(r)} title="Editar retiro/entrega">
+                        <PencilSimple size={14} />
+                      </button>
                       <button className="btn btn-enlace peligro" onClick={() => borrar(r)}>
                         <Trash size={14} />
                       </button>
@@ -421,12 +456,28 @@ export function Retiros() {
           <RetiroForm onGuardar={crear} onCancelar={() => setModal(false)} />
         </Modal>
       )}
+
+      {editando && (
+        <Modal
+          titulo={`Editar ${editando.tipo === "Retiro" ? "retiro" : "entrega"} · ${editando.id}`}
+          onCerrar={() => setEditando(null)}
+        >
+          <RetiroForm inicial={editando} onGuardar={guardarEdicion} onCancelar={() => setEditando(null)} />
+        </Modal>
+      )}
     </>
   );
 }
 
-function RetiroForm({ onGuardar, onCancelar }) {
-  const [f, setF] = useState({ cliente_id: "", tipo: "Retiro", fecha: hoy(), direccion: "", descripcion: "", orden_id: "" });
+function RetiroForm({ inicial, onGuardar, onCancelar }) {
+  const [f, setF] = useState({
+    cliente_id: inicial?.cliente_id || "",
+    tipo: inicial?.tipo || "Retiro",
+    fecha: inicial?.fecha ? String(inicial.fecha).slice(0, 10) : hoy(),
+    direccion: inicial?.direccion || "",
+    descripcion: inicial?.descripcion || "",
+    orden_id: inicial?.orden_id || "",
+  });
   const [enviando, setEnviando] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
@@ -472,7 +523,7 @@ function RetiroForm({ onGuardar, onCancelar }) {
           Cancelar
         </button>
         <button className="btn btn-primario" onClick={guardar} disabled={enviando}>
-          Programar
+          {inicial ? "Guardar cambios" : "Programar"}
         </button>
       </div>
     </>

@@ -1,15 +1,136 @@
-import { useEffect, useState } from "react";
-import { api } from "../api.js";
-import { Badge, Cargando, Pagina, Panel, Vacio, toast } from "../components.jsx";
-import { Database, Plus, ArrowCounterClockwise, Info } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
+import { api, redimensionarLogo, urlLogo } from "../api.js";
+import { Badge, Campo, Cargando, Pagina, Panel, Vacio, toast } from "../components.jsx";
+import { Database, Plus, ArrowCounterClockwise, Info, Storefront } from "@phosphor-icons/react";
+
+// Datos del negocio (nombre, tagline, teléfono, logo y clave): todo editable.
+function NegocioForm({ config, alGuardar }) {
+  const [nombre, setNombre] = useState(config?.nombre || "");
+  const [tagline, setTagline] = useState(config?.tagline || "");
+  const [telefono, setTelefono] = useState(config?.telefono || "");
+  const [clave, setClave] = useState("");
+  const [clave2, setClave2] = useState("");
+  const [logo, setLogo] = useState(null);
+  const [logoPrev, setLogoPrev] = useState(null);
+  const [err, setErr] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const refLogo = useRef(null);
+
+  const elegirLogo = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const blob = await redimensionarLogo(f);
+      setLogo(blob);
+      setLogoPrev(URL.createObjectURL(blob));
+    } catch (ex) {
+      setErr(ex.message);
+    }
+  };
+
+  const quitarLogo = async () => {
+    try {
+      await api.borrarLogo();
+    } catch {
+      /* se limpia igual el preview */
+    }
+    setLogo(null);
+    setLogoPrev(null);
+    if (refLogo.current) refLogo.current.value = "";
+  };
+
+  const guardar = async (e) => {
+    e.preventDefault();
+    if (!nombre.trim()) return setErr("El nombre del negocio es obligatorio.");
+    if (clave && clave.length < 4) return setErr("La clave nueva debe tener al menos 4 caracteres.");
+    if (clave !== clave2) return setErr("Las claves no coinciden.");
+    setEnviando(true);
+    setErr("");
+    try {
+      if (logo) {
+        const fd = new FormData();
+        fd.append("archivo", logo, "logo.png");
+        await api.subirLogo(fd);
+      }
+      await api.setup({
+        nombre: nombre.trim(),
+        tagline: tagline.trim(),
+        telefono: telefono.trim(),
+        clave,
+      });
+      toast("Datos del negocio guardados.");
+      setClave("");
+      setClave2("");
+      alGuardar && alGuardar();
+    } catch (ex) {
+      setErr(ex.message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <form onSubmit={guardar}>
+      <div className="rejilla">
+        <Campo etiqueta="Nombre del negocio *" completo>
+          <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej: ITN" />
+        </Campo>
+        <Campo etiqueta="Tagline" completo>
+          <input value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="Ej: Informatizá tu negocio" />
+        </Campo>
+        <Campo etiqueta="Tel / WhatsApp (sale en tickets y recibos)" completo>
+          <input className="mono" value={telefono} onChange={(e) => setTelefono(e.target.value)} placeholder="+54 11 6246-5566" />
+        </Campo>
+        <Campo etiqueta="Logo" completo>
+          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            {logoPrev ? (
+              <img src={logoPrev} alt="Logo elegido" style={{ width: 56, height: 56, borderRadius: 10, objectFit: "contain", background: "var(--bg2)", border: "1px solid var(--borde2)" }} />
+            ) : config?.logo ? (
+              <img src={urlLogo()} alt="Logo actual" style={{ width: 56, height: 56, borderRadius: 10, objectFit: "contain", background: "var(--bg2)", border: "1px solid var(--borde2)" }} />
+            ) : (
+              <span style={{ width: 56, height: 56, borderRadius: 10, display: "grid", placeItems: "center", background: "var(--bg2)", border: "1px solid var(--borde2)", color: "var(--dim2)", fontSize: 11, textAlign: "center" }}>
+                (sin logo)
+              </span>
+            )}
+            <div style={{ display: "grid", gap: 6, flex: 1 }}>
+              <input ref={refLogo} type="file" accept="image/*" onChange={elegirLogo} />
+              <span className="ayuda" style={{ fontSize: 11.5 }}>
+                Se ajusta solo a 256×256. Si no coincide, se escala.
+              </span>
+              {(logoPrev || config?.logo) && (
+                <button className="btn btn-enlace" type="button" onClick={quitarLogo}>
+                  Quitar logo
+                </button>
+              )}
+            </div>
+          </div>
+        </Campo>
+        <Campo etiqueta="Nueva clave (opcional)" ayuda="Dejá vacío si no querés cambiarla.">
+          <input type="password" value={clave} onChange={(e) => setClave(e.target.value)} placeholder="••••••" autoComplete="new-password" />
+        </Campo>
+        <Campo etiqueta="Repetí la clave">
+          <input type="password" value={clave2} onChange={(e) => setClave2(e.target.value)} placeholder="••••••" autoComplete="new-password" />
+        </Campo>
+      </div>
+      {err && <span style={{ color: "var(--rojo)", fontSize: 13 }}>{err}</span>}
+      <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
+        <button className="btn btn-primario" type="submit" disabled={enviando}>
+          <Storefront size={15} /> {enviando ? "Guardando…" : "Guardar cambios"}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 export function Datos() {
   const [lista, setLista] = useState(null);
+  const [config, setConfig] = useState(null);
 
   const cargar = () => api.respaldos().then(setLista).catch((e) => toast(e.message, "error"));
 
   useEffect(() => {
     cargar();
+    api.auth().then((r) => setConfig(r.config || {})).catch(() => setConfig({}));
   }, []);
 
   const crear = async () => {
@@ -47,6 +168,19 @@ export function Datos() {
           </button>
         }
       />
+
+      <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-cab">
+          <strong>Datos del negocio</strong>
+        </div>
+        <div className="panel-cuerpo">
+          {!config ? (
+            <Cargando texto="Cargando datos del negocio…" />
+          ) : (
+            <NegocioForm config={config} alGuardar={() => api.auth().then((r) => setConfig(r.config || {}))} />
+          )}
+        </div>
+      </section>
 
       <div className="dos-col">
         <Panel titulo="Respaldos (.zip)">

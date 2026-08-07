@@ -103,6 +103,7 @@ export const api = {
   presupuestos: (estado = "abiertos") => req("GET", `/presupuestos?estado=${estado}`),
   presupuesto: (id) => req("GET", `/presupuestos/${id}`),
   crearPresupuesto: (d) => req("POST", "/presupuestos", d),
+  editarPresupuesto: (id, d) => req("PUT", `/presupuestos/${id}`, d),
   estadoPresupuesto: (id, nuevo) => req("POST", `/presupuestos/${id}/estado`, { nuevo }),
   agregarItemPresupuesto: (id, d) => req("POST", `/presupuestos/${id}/items`, d),
   quitarItemPresupuesto: (id, idx) => req("DELETE", `/presupuestos/${id}/items/${idx}`),
@@ -113,6 +114,7 @@ export const api = {
   // tickets
   tickets: (estado = "abiertos") => req("GET", `/tickets?estado=${estado}`),
   crearTicket: (d) => req("POST", "/tickets", d),
+  editarTicket: (id, d) => req("PUT", `/tickets/${id}`, d),
   estadoTicket: (id, nuevo) => req("POST", `/tickets/${id}/estado`, { nuevo }),
   avanceTicket: (id, texto) => req("POST", `/tickets/${id}/avance`, { texto }),
   borrarTicket: (id) => req("DELETE", `/tickets/${id}`),
@@ -120,6 +122,7 @@ export const api = {
   // retiros
   retiros: (estado = "pendientes") => req("GET", `/retiros?estado=${estado}`),
   crearRetiro: (d) => req("POST", "/retiros", d),
+  editarRetiro: (id, d) => req("PUT", `/retiros/${id}`, d),
   estadoRetiro: (id, nuevo) => req("POST", `/retiros/${id}/estado`, { nuevo }),
   borrarRetiro: (id) => req("DELETE", `/retiros/${id}`),
 
@@ -139,6 +142,7 @@ export const api = {
   // proveedores
   proveedores: () => req("GET", "/proveedores"),
   crearProveedor: (nombre) => req("POST", "/proveedores", { nombre }),
+  editarProveedor: (id, nombre) => req("PUT", `/proveedores/${id}`, { nombre }),
   borrarProveedor: (id) => req("DELETE", `/proveedores/${id}`),
 
   // respaldos
@@ -194,6 +198,35 @@ export function dinero(n) {
   const miles = entero.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const parte = dec > 0 ? "," + String(dec).padStart(2, "0").replace(/0$/, "") : "";
   return (negativo ? "-" : "") + "$" + miles + parte;
+}
+
+// Reescala una imagen a 256x256 (manteniendo proporción, centrada sobre
+// fondo transparente) usando el canvas del navegador. Devuelve un PNG.
+// Vive acá (y no en App.jsx) para que las pantallas lo importen sin crear
+// un ciclo App.jsx -> pantalla -> App.jsx.
+export function redimensionarLogo(archivo) {
+  return new Promise((resolver, rechazar) => {
+    const img = new Image();
+    img.onload = () => {
+      const T = 256;
+      const canvas = document.createElement("canvas");
+      canvas.width = T;
+      canvas.height = T;
+      const ctx = canvas.getContext("2d");
+      const escala = Math.min(T / img.width, T / img.height);
+      const w = Math.round(img.width * escala);
+      const h = Math.round(img.height * escala);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, (T - w) / 2, (T - h) / 2, w, h);
+      canvas.toBlob((blob) => {
+        if (blob) resolver(blob);
+        else rechazar(new Error("No se pudo generar el logo."));
+      }, "image/png");
+    };
+    img.onerror = () => rechazar(new Error("No se pudo leer la imagen."));
+    img.src = URL.createObjectURL(archivo);
+  });
 }
 
 export function parseMoney(s) {

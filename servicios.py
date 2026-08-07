@@ -373,6 +373,31 @@ def crear_presupuesto(
     return pid
 
 
+def actualizar_presupuesto(db: DB, pid: str, cliente_id: str, equipo_id: str, modalidad: str, problema: str, validez_dias: int) -> bool:
+    """Actualiza los datos de cabecera de un presupuesto existente.
+
+    No toca el estado de los equipos (un presupuesto no pone nada en el
+    taller) ni los ítems. Solo registra el cambio en el historial si algo
+    cambió de verdad.
+    """
+    p = db.presupuesto(pid)
+    if not p:
+        return False
+    cambios = {
+        "cliente_id": cliente_id,
+        "equipo_id": equipo_id,
+        "modalidad": modalidad,
+        "problema": problema,
+        "validez_dias": max(1, int(validez_dias)),
+    }
+    if any(p[k] != v for k, v in cambios.items()):
+        hist = json.loads(p["historial"] or "[]")
+        hist.append(f"{ahora()} · Datos del presupuesto editados")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("presupuestos", "id", pid, cambios)
+    return True
+
+
 def total_presupuesto(db: DB, pid: str) -> float:
     return db.total_presupuesto(pid)
 

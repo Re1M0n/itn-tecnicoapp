@@ -139,6 +139,15 @@ class PresupuestoIn(BaseModel):
     items: list[ItemIn] = []
 
 
+class PresupuestoEditarIn(BaseModel):
+    """Datos de cabecera editables de un presupuesto existente."""
+    cliente_id: str = ""
+    equipo_id: str = ""
+    modalidad: str = "En taller"
+    problema: str = ""
+    validez_dias: int = 30
+
+
 class AjusteIn(BaseModel):
     descuento: float = 0.0
     descuento_pct: float = 0.0
@@ -792,6 +801,23 @@ def api_crear_presupuesto(entrada: PresupuestoIn, db: DB = D):
     return _presupuesto_resumen(db, db.presupuesto(pid))
 
 
+@app.put("/api/presupuestos/{pid}")
+def api_editar_presupuesto(pid: str, entrada: PresupuestoEditarIn, db: DB = D):
+    """Actualiza la cabecera del presupuesto (cliente, equipo, modalidad…)."""
+    p = db.presupuesto(pid)
+    if not p:
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    cliente_id = entrada.cliente_id or p["cliente_id"]  # no pisar con vacío
+    if not db.cliente(cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    if not servicios.actualizar_presupuesto(
+        db, pid, cliente_id, entrada.equipo_id, entrada.modalidad,
+        entrada.problema, entrada.validez_dias,
+    ):
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    return _presupuesto_resumen(db, db.presupuesto(pid))
+
+
 @app.get("/api/presupuestos/{pid}")
 def api_presupuesto(pid: str, db: DB = D):
     p = db.presupuesto(pid)
@@ -904,6 +930,27 @@ def api_crear_ticket(entrada: TicketIn, db: DB = D):
     return _d(db.ticket(tid))
 
 
+@app.put("/api/tickets/{tid}")
+def api_editar_ticket(tid: str, entrada: TicketIn, db: DB = D):
+    """Actualiza asunto, modo, prioridad, descripción y sesión de un ticket."""
+    t = db.ticket(tid)
+    if not t:
+        raise HTTPException(404, "Ticket no encontrado.")
+    if not entrada.asunto.strip():
+        raise HTTPException(400, "El asunto es obligatorio.")
+    if entrada.cliente_id and not db.cliente(entrada.cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    db.actualizar("tickets", "id", tid, {
+        "cliente_id": entrada.cliente_id or t["cliente_id"],
+        "asunto": entrada.asunto.strip(),
+        "modo": entrada.modo,
+        "prioridad": entrada.prioridad,
+        "descripcion": entrada.descripcion,
+        "sesion_remota": entrada.sesion_remota.strip(),
+    })
+    return _d(db.ticket(tid))
+
+
 @app.post("/api/tickets/{tid}/estado")
 def api_estado_ticket(tid: str, body: dict, db: DB = D):
     nuevo = (body or {}).get("nuevo", "")
@@ -955,6 +1002,27 @@ def api_crear_retiro(entrada: RetiroIn, db: DB = D):
     return _d(db.retiro(rid))
 
 
+@app.put("/api/retiros/{rid}")
+def api_editar_retiro(rid: str, entrada: RetiroIn, db: DB = D):
+    """Actualiza tipo, fecha, dirección y detalle de un retiro/entrega."""
+    r = db.retiro(rid)
+    if not r:
+        raise HTTPException(404, "Retiro no encontrado.")
+    if entrada.cliente_id and not db.cliente(entrada.cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    db.actualizar("retiros", "id", rid, {
+        "cliente_id": entrada.cliente_id or r["cliente_id"],
+        # El retiro puede estar vinculado a una orden: si el editor no manda
+        # orden_id (la pantalla de edición no lo expone), se conserva el vínculo.
+        "orden_id": entrada.orden_id or r["orden_id"],
+        "tipo": entrada.tipo,
+        "fecha": entrada.fecha or r["fecha"],
+        "direccion": entrada.direccion.strip(),
+        "descripcion": entrada.descripcion.strip(),
+    })
+    return _d(db.retiro(rid))
+
+
 @app.post("/api/retiros/{rid}/estado")
 def api_estado_retiro(rid: str, body: dict, db: DB = D):
     nuevo = (body or {}).get("nuevo", "")
@@ -995,6 +1063,23 @@ def api_crear_proveedor(entrada: ProveedorIn, db: DB = D):
         return {"ok": True, "proveedor": _d(existente), "ya_existia": True}
     pid = db.proveedor_crear(nombre)
     return {"ok": True, "proveedor": _d(db.proveedor(pid))}
+
+
+@app.put("/api/proveedores/{pid}")
+def api_editar_proveedor(pid: str, entrada: ProveedorIn, db: DB = D):
+    """Renombra un proveedor existente."""
+    if not db.proveedor(pid):
+        raise HTTPException(404, "Proveedor no encontrado.")
+    nombre = entrada.nombre.strip()
+    if not nombre:
+        raise HTTPException(400, "El nombre del proveedor es obligatorio.")
+    viejo = db.proveedor(pid)
+    db.actualizar("proveedores", "id", pid, {"nombre": nombre})
+    # Renombrar es renombrar: los ítems de precios que apuntaban al nombre
+    # viejo se actualizan, así los badges «Pend. proveedor · X» quedan al día.
+    if viejo and viejo["nombre"] != nombre:
+        db.actualizar("precios", "proveedor", viejo["nombre"], {"proveedor": nombre})
+    return _d(db.proveedor(pid))
 
 
 @app.delete("/api/proveedores/{pid}")
