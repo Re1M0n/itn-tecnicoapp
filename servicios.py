@@ -106,6 +106,10 @@ def crear_orden(
     diagnostico: str = "",
     fecha_prometida: str = "",
     items: list | None = None,
+    descuento: float = 0.0,
+    recargo: float = 0.0,
+    descuento_pct: float = 0.0,
+    recargo_pct: float = 0.0,
 ) -> str:
     """Crea una orden en estado 'Recibido' y devuelve su id."""
     oid = db.proximo_id("ordenes", "ORD")
@@ -119,6 +123,10 @@ def crear_orden(
         "problema": problema,
         "diagnostico": diagnostico,
         "adelanto": 0.0,
+        "descuento": max(0.0, float(descuento)),
+        "descuento_pct": max(0.0, min(100.0, float(descuento_pct))),
+        "recargo": max(0.0, float(recargo)),
+        "recargo_pct": max(0.0, min(100.0, float(recargo_pct))),
         "fecha_prometida": fecha_prometida,
         "entregado_fecha": "",
         "historial": json.dumps(historial, ensure_ascii=False),
@@ -201,6 +209,59 @@ def total_orden(db: DB, oid: str) -> float:
     return db.total_orden(oid)
 
 
+def _partes_ajuste(descuento: float, descuento_pct: float, recargo: float, recargo_pct: float) -> list:
+    """Arma la descripción legible de un ajuste para el historial: ej.
+    «descuento $2.000 (10%)» o «aumento 5%»."""
+    partes = []
+    if descuento > 0 or descuento_pct > 0:
+        txt = "descuento"
+        comps = []
+        if descuento > 0:
+            comps.append(f"${descuento:,.2f}")
+        if descuento_pct > 0:
+            comps.append(f"{descuento_pct:g}%")
+        partes.append(f"{txt} {' + '.join(comps)}")
+    if recargo > 0 or recargo_pct > 0:
+        txt = "aumento"
+        comps = []
+        if recargo > 0:
+            comps.append(f"${recargo:,.2f}")
+        if recargo_pct > 0:
+            comps.append(f"{recargo_pct:g}%")
+        partes.append(f"{txt} {' + '.join(comps)}")
+    return partes
+
+
+def ajustar_orden(
+    db: DB, oid: str, descuento: float, recargo: float,
+    descuento_pct: float = 0.0, recargo_pct: float = 0.0,
+) -> bool:
+    """Aplica un descuento y/o un aumento (monto fijo y/o porcentaje) al total."""
+    o = db.orden(oid)
+    if not o:
+        return False
+    desc = max(0.0, float(descuento))
+    desc_pct = max(0.0, min(100.0, float(descuento_pct)))
+    rec = max(0.0, float(recargo))
+    rec_pct = max(0.0, min(100.0, float(recargo_pct)))
+    habia = (
+        float(o["descuento"] or 0), float(o["descuento_pct"] or 0),
+        float(o["recargo"] or 0), float(o["recargo_pct"] or 0),
+    )
+    cambios = {"descuento": desc, "descuento_pct": desc_pct, "recargo": rec, "recargo_pct": rec_pct}
+    partes = _partes_ajuste(desc, desc_pct, rec, rec_pct)
+    hist = json.loads(o["historial"] or "[]")
+    if partes:
+        hist.append(f"{ahora()} · Ajuste de total: {' + '.join(partes)}")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    elif habia != (0.0, 0.0, 0.0, 0.0):
+        # Quitar el ajuste también deja constancia
+        hist.append(f"{ahora()} · Ajuste de total quitado")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("ordenes", "id", oid, cambios)
+    return True
+
+
 def saldo_orden(db: DB, oid: str) -> float:
     o = db.orden(oid)
     return total_orden(db, oid) - (o["adelanto"] if o else 0)
@@ -217,6 +278,10 @@ def crear_presupuesto(
     problema: str = "",
     validez_dias: int = 30,
     items: list | None = None,
+    descuento: float = 0.0,
+    recargo: float = 0.0,
+    descuento_pct: float = 0.0,
+    recargo_pct: float = 0.0,
 ) -> str:
     """Crea un presupuesto en estado 'Pendiente' y devuelve su id."""
     pid = db.proximo_id("presupuestos", "PRE")
@@ -229,6 +294,10 @@ def crear_presupuesto(
         "estado": "Pendiente",
         "problema": problema,
         "validez_dias": max(1, int(validez_dias)),
+        "descuento": max(0.0, float(descuento)),
+        "descuento_pct": max(0.0, min(100.0, float(descuento_pct))),
+        "recargo": max(0.0, float(recargo)),
+        "recargo_pct": max(0.0, min(100.0, float(recargo_pct))),
         "notas": "",
         "orden_id": "",
         "historial": json.dumps(historial, ensure_ascii=False),
@@ -241,6 +310,36 @@ def crear_presupuesto(
 
 def total_presupuesto(db: DB, pid: str) -> float:
     return db.total_presupuesto(pid)
+
+
+def ajustar_presupuesto(
+    db: DB, pid: str, descuento: float, recargo: float,
+    descuento_pct: float = 0.0, recargo_pct: float = 0.0,
+) -> bool:
+    """Aplica un descuento y/o un aumento (monto fijo y/o porcentaje) al total."""
+    p = db.presupuesto(pid)
+    if not p:
+        return False
+    desc = max(0.0, float(descuento))
+    desc_pct = max(0.0, min(100.0, float(descuento_pct)))
+    rec = max(0.0, float(recargo))
+    rec_pct = max(0.0, min(100.0, float(recargo_pct)))
+    habia = (
+        float(p["descuento"] or 0), float(p["descuento_pct"] or 0),
+        float(p["recargo"] or 0), float(p["recargo_pct"] or 0),
+    )
+    cambios = {"descuento": desc, "descuento_pct": desc_pct, "recargo": rec, "recargo_pct": rec_pct}
+    partes = _partes_ajuste(desc, desc_pct, rec, rec_pct)
+    hist = json.loads(p["historial"] or "[]")
+    if partes:
+        hist.append(f"{ahora()} · Ajuste de total: {' + '.join(partes)}")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    elif habia != (0.0, 0.0, 0.0, 0.0):
+        # Quitar el ajuste también deja constancia
+        hist.append(f"{ahora()} · Ajuste de total quitado")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("presupuestos", "id", pid, cambios)
+    return True
 
 
 def agregar_item_presupuesto(
@@ -313,6 +412,10 @@ def convertir_presupuesto_en_orden(db: DB, pid: str) -> str | None:
     oid = crear_orden(
         db, p["cliente_id"], p["equipo_id"], p["modalidad"],
         p["problema"], "", "", items,
+        descuento=float(p["descuento"] or 0),
+        recargo=float(p["recargo"] or 0),
+        descuento_pct=float(p["descuento_pct"] or 0),
+        recargo_pct=float(p["recargo_pct"] or 0),
     )
     # Deja constancia en el historial del presupuesto
     hist = json.loads(p["historial"] or "[]")
@@ -339,6 +442,7 @@ def _lineas_presupuesto(db: DB, pid: str) -> list:
     p = db.presupuesto(pid)
     c = db.cliente(p["cliente_id"])
     items = [dict(i) for i in db.presupuesto_items(pid)]
+    subtotal = db.subtotal_presupuesto(pid)
     total = db.total_presupuesto(pid)
     equipo = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
     neg = config_mod.negocio(db)
@@ -361,6 +465,19 @@ def _lineas_presupuesto(db: DB, pid: str) -> list:
             f"   {i:>2}. {it['descripcion'][:44]:<44} x{it['cantidad']}  ${it['precio_unitario']:.2f}{pedir}"
         )
     lineas.append("")
+    lineas.append(f"   {'SUBTOTAL':<22}${subtotal:.2f}")
+    for txt, monto, pct in (
+        ("DESCUENTO", p["descuento"], p["descuento_pct"]),
+        ("AUMENTO", p["recargo"], p["recargo_pct"]),
+    ):
+        if (monto or 0) > 0 or (pct or 0) > 0:
+            comps = []
+            if (pct or 0) > 0:
+                comps.append(f"{pct:g}%")
+            if (monto or 0) > 0:
+                comps.append(f"${monto:.2f}")
+            signo = "-" if txt == "DESCUENTO" else "+"
+            lineas.append(f"   {txt:<22}{signo}{' + '.join(comps)}")
     lineas.append(f"   {'TOTAL DEL PRESUPUESTO':<22}${total:.2f}")
     lineas.append("")
     lineas.append(f"   Presupuesto válido por {p['validez_dias']} días.")
@@ -375,6 +492,7 @@ def presupuesto_html(db: DB, pid: str) -> str:
     p = db.presupuesto(pid)
     c = db.cliente(p["cliente_id"])
     items = db.presupuesto_items(pid)
+    subtotal = db.subtotal_presupuesto(pid)
     total = db.total_presupuesto(pid)
     equipo = _esc_html(db.descripcion_equipo(p["equipo_id"])) if p["equipo_id"] else ""
     neg = config_mod.negocio(db)
@@ -385,6 +503,20 @@ def presupuesto_html(db: DB, pid: str) -> str:
         f"<td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
+    detalle_tot = f"<p class='tot'>SUBTOTAL: ${subtotal:.2f}</p>"
+    for txt, monto, pct, color in (
+        ("DESCUENTO", p["descuento"], p["descuento_pct"], "#c0392b"),
+        ("AUMENTO", p["recargo"], p["recargo_pct"], "#e67e22"),
+    ):
+        if (monto or 0) > 0 or (pct or 0) > 0:
+            comps = []
+            if (pct or 0) > 0:
+                comps.append(f"{pct:g}%")
+            if (monto or 0) > 0:
+                comps.append(f"${monto:.2f}")
+            signo = "-" if txt == "DESCUENTO" else "+"
+            detalle_tot += f"<p class='tot' style='color:{color}'>{txt}: {signo}{' + '.join(comps)}</p>"
+    detalle_tot += f"<p class='tot'>TOTAL DEL PRESUPUESTO: ${total:.2f}</p>"
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Presupuesto {p['id']} · {html.escape(neg['nombre'])}</title>
 <style>
@@ -411,7 +543,7 @@ def presupuesto_html(db: DB, pid: str) -> str:
     <tr><th>#</th><th>Descripción</th><th>Cant</th><th>P. Unit</th><th>Subtotal</th></tr>
     {filas}
   </table>
-  <p class="tot">TOTAL DEL PRESUPUESTO: ${total:.2f}</p>
+  {detalle_tot}
   <p class="muted">Presupuesto válido por {p['validez_dias']} días. Gracias por confiar en {html.escape(neg['nombre'])}.</p>
 </body></html>"""
 
@@ -534,6 +666,7 @@ def _lineas_recibo(db: DB, oid: str) -> list:
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
+    subtotal = db.subtotal_orden(oid)
     total = total_orden(db, oid)
     equipo = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
     neg = config_mod.negocio(db)
@@ -555,7 +688,20 @@ def _lineas_recibo(db: DB, oid: str) -> list:
             f"   {i:>2}. {it['descripcion'][:44]:<44} x{it['cantidad']}  ${it['precio_unitario']:.2f}"
         )
     lineas.append("")
-    lineas.append(f"   {'SUBTOTAL':<18}${total:.2f}")
+    lineas.append(f"   {'SUBTOTAL':<18}${subtotal:.2f}")
+    for txt, monto, pct in (
+        ("DESCUENTO", o["descuento"], o["descuento_pct"]),
+        ("AUMENTO", o["recargo"], o["recargo_pct"]),
+    ):
+        if (monto or 0) > 0 or (pct or 0) > 0:
+            comps = []
+            if (pct or 0) > 0:
+                comps.append(f"{pct:g}%")
+            if (monto or 0) > 0:
+                comps.append(f"${monto:.2f}")
+            signo = "-" if txt == "DESCUENTO" else "+"
+            lineas.append(f"   {txt:<18}{signo}{' + '.join(comps)}")
+    lineas.append(f"   {'TOTAL':<18}${total:.2f}")
     lineas.append(f"   {'ADELANTO':<18}${o['adelanto']:.2f}")
     lineas.append(f"   {'SALDO A ABONAR':<18}${max(0.0, total - o['adelanto']):.2f}")
     lineas.append("")
@@ -584,6 +730,7 @@ def recibo_html(db: DB, oid: str) -> str:
     o = db.orden(oid)
     c = db.cliente(o["cliente_id"])
     items = db.orden_items(oid)
+    subtotal = db.subtotal_orden(oid)
     total = total_orden(db, oid)
     equipo = _esc_html(db.descripcion_equipo(o["equipo_id"])) if o["equipo_id"] else ""
     neg = config_mod.negocio(db)
@@ -592,6 +739,22 @@ def recibo_html(db: DB, oid: str) -> str:
         f"<td>${it['precio_unitario']:.2f}</td><td>${it['cantidad'] * it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
+    detalle_tot = f"<p class='tot'>SUBTOTAL: ${subtotal:.2f}</p>"
+    for txt, monto, pct, color in (
+        ("DESCUENTO", o["descuento"], o["descuento_pct"], "#c0392b"),
+        ("AUMENTO", o["recargo"], o["recargo_pct"], "#b45309"),
+    ):
+        if (monto or 0) > 0 or (pct or 0) > 0:
+            comps = []
+            if (pct or 0) > 0:
+                comps.append(f"{pct:g}%")
+            if (monto or 0) > 0:
+                comps.append(f"${monto:.2f}")
+            signo = "-" if txt == "DESCUENTO" else "+"
+            detalle_tot += f"<p class='tot' style='color:{color}'>{txt}: {signo}{' + '.join(comps)}</p>"
+    detalle_tot += f"<p class='tot'>TOTAL: ${total:.2f}</p>"
+    detalle_tot += f"<p class='tot'>ADELANTO: ${o['adelanto']:.2f}</p>"
+    detalle_tot += f"<p class='tot saldo'>SALDO A ABONAR: ${max(0.0, total - o['adelanto']):.2f}</p>"
     html = f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Recibo {oid} · {html_mod.escape(neg['nombre'])}</title>
 <style>
@@ -617,9 +780,7 @@ def recibo_html(db: DB, oid: str) -> str:
     <tr><th>#</th><th>Descripción</th><th>Cant</th><th>P. Unit</th><th>Subtotal</th></tr>
     {filas}
   </table>
-  <p class="tot">SUBTOTAL: ${total:.2f}</p>
-  <p class="tot">ADELANTO: ${o['adelanto']:.2f}</p>
-  <p class="tot saldo">SALDO A ABONAR: ${max(0.0, total - o['adelanto']):.2f}</p>
+  {detalle_tot}
   <p class="muted">Gracias por confiar en {html_mod.escape(neg['nombre'])}.</p>
 </body></html>"""
     return html

@@ -78,6 +78,10 @@ CREATE TABLE IF NOT EXISTS ordenes (
     problema TEXT DEFAULT '',
     diagnostico TEXT DEFAULT '',
     adelanto REAL DEFAULT 0,
+    descuento REAL DEFAULT 0,
+    descuento_pct REAL DEFAULT 0,
+    recargo REAL DEFAULT 0,
+    recargo_pct REAL DEFAULT 0,
     fecha_prometida TEXT DEFAULT '',
     entregado_fecha TEXT DEFAULT '',
     historial TEXT DEFAULT '[]',
@@ -127,6 +131,10 @@ CREATE TABLE IF NOT EXISTS presupuestos (
     estado TEXT DEFAULT 'Pendiente',
     problema TEXT DEFAULT '',
     validez_dias INTEGER DEFAULT 30,
+    descuento REAL DEFAULT 0,
+    descuento_pct REAL DEFAULT 0,
+    recargo REAL DEFAULT 0,
+    recargo_pct REAL DEFAULT 0,
     notas TEXT DEFAULT '',
     orden_id TEXT DEFAULT '',
     historial TEXT DEFAULT '[]',
@@ -364,6 +372,42 @@ class DB:
                 if self.motor == "postgres" else
                 "ALTER TABLE presupuesto_items ADD COLUMN proveedor TEXT DEFAULT ''"
             )
+        # Ajustes de total (descuento / costo adicional) en órdenes y presupuestos.
+        for tabla in ("ordenes", "presupuestos"):
+            if self.motor == "sqlite":
+                cols_t = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({tabla})")}
+            else:
+                cols_t = {
+                    r["column_name"]
+                    for r in self.q(
+                        "SELECT column_name FROM information_schema.columns "
+                        f"WHERE table_name = '{tabla}'"
+                    )
+                }
+            if "descuento" not in cols_t:
+                self.conn.execute(
+                    f"ALTER TABLE {tabla} ADD COLUMN IF NOT EXISTS descuento REAL DEFAULT 0"
+                    if self.motor == "postgres" else
+                    f"ALTER TABLE {tabla} ADD COLUMN descuento REAL DEFAULT 0"
+                )
+            if "descuento_pct" not in cols_t:
+                self.conn.execute(
+                    f"ALTER TABLE {tabla} ADD COLUMN IF NOT EXISTS descuento_pct REAL DEFAULT 0"
+                    if self.motor == "postgres" else
+                    f"ALTER TABLE {tabla} ADD COLUMN descuento_pct REAL DEFAULT 0"
+                )
+            if "recargo" not in cols_t:
+                self.conn.execute(
+                    f"ALTER TABLE {tabla} ADD COLUMN IF NOT EXISTS recargo REAL DEFAULT 0"
+                    if self.motor == "postgres" else
+                    f"ALTER TABLE {tabla} ADD COLUMN recargo REAL DEFAULT 0"
+                )
+            if "recargo_pct" not in cols_t:
+                self.conn.execute(
+                    f"ALTER TABLE {tabla} ADD COLUMN IF NOT EXISTS recargo_pct REAL DEFAULT 0"
+                    if self.motor == "postgres" else
+                    f"ALTER TABLE {tabla} ADD COLUMN recargo_pct REAL DEFAULT 0"
+                )
         # Lista de proveedores: la primera vez se crea con Mercadolibre.
         if not self.config_get("seed_proveedores"):
             if not self.uno("SELECT COUNT(*) AS n FROM proveedores")["n"]:
@@ -542,12 +586,24 @@ class DB:
         self.conn.commit()
         self.dirty = True
 
-    def total_orden(self, oid) -> float:
+    def subtotal_orden(self, oid) -> float:
+        """Suma de los ítems de la orden, sin aplicar ajustes."""
         fila = self.uno(
             f"SELECT SUM(cantidad * precio_unitario) AS t FROM orden_items WHERE orden_id = {self._ph}",
             oid,
         )
         return float(fila["t"] or 0)
+
+    def total_orden(self, oid) -> float:
+        """Total a cobrar: subtotal − descuento + aumento, cada uno como monto
+        fijo y/o porcentaje del subtotal (mínimo 0)."""
+        subtotal = self.subtotal_orden(oid)
+        o = self.orden(oid)
+        if o:
+            desc = subtotal * float(o["descuento_pct"] or 0) / 100.0 + float(o["descuento"] or 0)
+            rec = subtotal * float(o["recargo_pct"] or 0) / 100.0 + float(o["recargo"] or 0)
+            subtotal = subtotal - desc + rec
+        return max(0.0, subtotal)
 
     # ------------------------------------------------------ proveedores ----
     def proveedores_listar(self):
@@ -672,12 +728,24 @@ class DB:
         self.conn.commit()
         self.dirty = True
 
-    def total_presupuesto(self, pid) -> float:
+    def subtotal_presupuesto(self, pid) -> float:
+        """Suma de los ítems del presupuesto, sin aplicar ajustes."""
         fila = self.uno(
             f"SELECT SUM(cantidad * precio_unitario) AS t FROM presupuesto_items WHERE presupuesto_id = {self._ph}",
             pid,
         )
         return float(fila["t"] or 0)
+
+    def total_presupuesto(self, pid) -> float:
+        """Total del presupuesto: subtotal − descuento + aumento, cada uno como
+        monto fijo y/o porcentaje del subtotal (mínimo 0)."""
+        subtotal = self.subtotal_presupuesto(pid)
+        p = self.presupuesto(pid)
+        if p:
+            desc = subtotal * float(p["descuento_pct"] or 0) / 100.0 + float(p["descuento"] or 0)
+            rec = subtotal * float(p["recargo_pct"] or 0) / 100.0 + float(p["recargo"] or 0)
+            subtotal = subtotal - desc + rec
+        return max(0.0, subtotal)
 
     # ----------------------------------------------------------- respaldo ----
     def hacer_backup(self) -> Path:

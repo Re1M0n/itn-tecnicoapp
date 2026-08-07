@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { Check, Warning, Info, X } from "@phosphor-icons/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Check, Warning, Info, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { api, parseMoney } from "./api.js";
 
 /* ------------------------------------------------------------------ badges */
 const COLORES = {
@@ -118,6 +119,286 @@ export function Vacio({ icono, titulo, detalle, accion }) {
       {accion}
     </div>
   );
+}
+
+/* ------------------------------------------ buscador de clientes ---- */
+// Combobox: se escribe y van apareciendo coincidencias (nombre, teléfono,
+// email o id). Reemplaza a los <select> largos en órdenes, presupuestos,
+// tickets y retiros.
+export function ClienteBuscador({ valor, onElegir, onTexto, placeholder = "Escribí para buscar un cliente…", autoFocus }) {
+  const [texto, setTexto] = useState(""); // lo que se ve en el input
+  const [nombreSel, setNombreSel] = useState(""); // nombre del cliente elegido (prop valor)
+  const [lista, setLista] = useState(null); // null = cargando/sin búsqueda
+  const [abierto, setAbierto] = useState(false);
+  const [sel, setSel] = useState(0);
+  const [pos, setPos] = useState(null); // rect del input para el menú fijo
+  const raiz = useRef(null);
+  const tiempo = useRef(null);
+  const contador = useRef(0); // descarta respuestas de búsquedas viejas
+  const buscando = useRef(false); // ¿el usuario está escribiendo una búsqueda?
+  const nombrePara = useRef(""); // id del cliente cuyo nombre ya conocemos
+  const itemActivo = useRef(null);
+  const listaId = useId();
+
+  // Nombre del cliente ya elegido (p. ej. al venir de su ficha). Solo se
+  // vuelca al input si no hay una búsqueda en curso, y solo se fetchea si
+  // todavía no lo resolvimos (elegir() ya conoce el nombre).
+  useEffect(() => {
+    if (!valor) {
+      setNombreSel("");
+      if (!buscando.current) setTexto("");
+      return;
+    }
+    if (nombrePara.current === valor) return;
+    let vivo = true;
+    api
+      .cliente(valor)
+      .then((d) => {
+        if (!vivo) return;
+        const n = d.cliente?.nombre || "";
+        nombrePara.current = valor;
+        setNombreSel(n);
+        if (!buscando.current) setTexto(n);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [valor]);
+
+  // El menú se posiciona fijo sobre el input (funciona también dentro de
+  // modales con scroll); se actualiza al scrollear o redimensionar.
+  useEffect(() => {
+    if (!abierto) return;
+    const actualizar = () => {
+      if (!raiz.current) return;
+      const r = raiz.current.getBoundingClientRect();
+      const n = { top: r.bottom + 6, left: r.left, width: r.width };
+      setPos((prev) =>
+        prev &&
+        Math.abs(prev.top - n.top) < 1 &&
+        Math.abs(prev.left - n.left) < 1 &&
+        Math.abs(prev.width - n.width) < 1
+          ? prev
+          : n
+      );
+    };
+    actualizar();
+    window.addEventListener("scroll", actualizar, true);
+    window.addEventListener("resize", actualizar);
+    return () => {
+      window.removeEventListener("scroll", actualizar, true);
+      window.removeEventListener("resize", actualizar);
+    };
+  }, [abierto]);
+
+  // Mantiene visible el ítem activo con el teclado.
+  useEffect(() => {
+    itemActivo.current?.scrollIntoView?.({ block: "nearest" });
+  }, [sel]);
+
+  // Cerrar sin elegir: si hay un cliente seleccionado se restaura su nombre
+  // (evita que quede texto tipeado que no coincide con el cliente real); si
+  // no hay selección, se conserva lo tipeado (modo filtro, ej. la lista).
+  const cerrarSinElegir = () => {
+    if (!buscando.current) return;
+    buscando.current = false;
+    if (nombreSel) {
+      setTexto(nombreSel);
+      onTexto?.(nombreSel);
+    }
+  };
+
+  // Cerrar al hacer clic afuera.
+  useEffect(() => {
+    const fn = (e) => {
+      if (raiz.current && !raiz.current.contains(e.target)) {
+        setAbierto(false);
+        cerrarSinElegir();
+      }
+    };
+    document.addEventListener("mousedown", fn);
+    return () => document.removeEventListener("mousedown", fn);
+  }, [nombreSel, onTexto]);
+
+  useEffect(() => () => clearTimeout(tiempo.current), []);
+
+  const buscar = (t) => {
+    buscando.current = true;
+    setTexto(t);
+    onTexto?.(t);
+    setAbierto(true);
+    setSel(0);
+    if (!t.trim()) {
+      setLista(null);
+      return;
+    }
+    const marca = ++contador.current;
+    clearTimeout(tiempo.current);
+    tiempo.current = setTimeout(() => {
+      api
+        .clientes(t.trim())
+        .then((r) => {
+          if (marca !== contador.current) return; // respuesta vieja
+          setLista(r || []);
+          setAbierto(true);
+        })
+        .catch(() => {
+          if (marca === contador.current) setLista([]);
+        });
+    }, 200);
+  };
+
+  const elegir = (c) => {
+    buscando.current = false;
+    nombrePara.current = c.id;
+    setNombreSel(c.nombre);
+    setTexto(c.nombre);
+    onTexto?.(c.nombre);
+    setLista(null);
+    setAbierto(false);
+    onElegir(c.id);
+  };
+
+  const limpiar = () => {
+    buscando.current = false;
+    nombrePara.current = "";
+    setNombreSel("");
+    setTexto("");
+    onTexto?.("");
+    setLista(null);
+    setAbierto(false);
+    onElegir("");
+  };
+
+  const tecla = (e) => {
+    if (e.key === "Escape") {
+      setAbierto(false);
+      cerrarSinElegir();
+      return;
+    }
+    if (!abierto || !lista || lista.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setSel((s) => Math.min(s + 1, lista.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setSel((s) => Math.max(s - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (lista[sel]) elegir(lista[sel]);
+    }
+  };
+
+  return (
+    <div className="cbuscador" ref={raiz}>
+      <MagnifyingGlass size={15} weight="bold" />
+      <input
+        value={texto}
+        onChange={(e) => buscar(e.target.value)}
+        onFocus={() => {
+          if (texto.trim()) buscar(texto);
+          else setAbierto(true);
+        }}
+        onKeyDown={tecla}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        role="combobox"
+        aria-expanded={abierto}
+        aria-autocomplete="list"
+        aria-controls={abierto ? listaId : undefined}
+        aria-activedescendant={abierto && lista && lista.length > 0 ? `${listaId}-${sel}` : undefined}
+      />
+      {valor && (
+        <button className="cbuscador-limpiar" onClick={limpiar} title="Quitar cliente" aria-label="Quitar cliente">
+          <X size={12} weight="bold" />
+        </button>
+      )}
+      {abierto && pos && (
+        <div
+          id={listaId}
+          role="listbox"
+          className="cbuscador-lista"
+          style={{ position: "fixed", top: pos.top, left: pos.left, width: pos.width, zIndex: 90 }}
+        >
+          {!lista ? (
+            <div className="cbuscador-vacio">{texto.trim() ? "Buscando…" : "Escribí para ver coincidencias…"}</div>
+          ) : lista.length === 0 ? (
+            <div className="cbuscador-vacio">Sin coincidencias para «{texto}».</div>
+          ) : (
+            lista.map((c, i) => (
+              <div
+                key={c.id}
+                id={`${listaId}-${i}`}
+                role="option"
+                aria-selected={i === sel}
+                ref={i === sel ? itemActivo : null}
+                className={`cbuscador-item${i === sel ? " activo" : ""}`}
+                onMouseEnter={() => setSel(i)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => elegir(c)}
+              >
+                <span style={{ minWidth: 0 }}>
+                  <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.nombre}</strong>
+                  <span className="mono dim" style={{ fontSize: 11 }}>{c.id}</span>
+                </span>
+                <span className="dim mono" style={{ fontSize: 12 }}>{c.telefono}</span>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------- ajuste de totales ---- */
+// Entrada de descuento/aumento con unidad $/% : un monto fijo y/o un
+// porcentaje del subtotal. `valor` es { modo: "$" | "%", monto, pct }.
+export function AjusteEntrada({ etiqueta, valor, onCambio }) {
+  const esPct = valor?.modo === "%";
+  return (
+    <div className="ajuste-entrada">
+      <span className="ajuste-etiqueta">{etiqueta}</span>
+      <div className="ajuste-controles">
+        <div className="seg" role="group" aria-label={`Unidad de ${etiqueta.toLowerCase()}`}>
+          <button
+            type="button"
+            className={`seg-btn${esPct ? "" : " activo"}`}
+            onClick={() => onCambio({ ...valor, modo: "$" })}
+            aria-pressed={!esPct}
+          >
+            $
+          </button>
+          <button
+            type="button"
+            className={`seg-btn${esPct ? " activo" : ""}`}
+            onClick={() => onCambio({ ...valor, modo: "%" })}
+            aria-pressed={esPct}
+          >
+            %
+          </button>
+        </div>
+        <input
+          className="mono"
+          inputMode="decimal"
+          placeholder="0"
+          value={esPct ? valor.pct : valor.monto}
+          onChange={(e) => onCambio({ ...valor, [esPct ? "pct" : "monto"]: e.target.value })}
+        />
+      </div>
+    </div>
+  );
+}
+
+// Desglosa un ajuste { modo, monto, pct } en sus partes y el monto efectivo
+// para un subtotal dado: pct% del subtotal + monto fijo. El porcentaje se
+// acota a 0–100 igual que en el backend, para que la vista previa coincida
+// con lo que se guarda.
+export function valorAjuste(v, subtotal = 0) {
+  const monto = parseMoney(v?.monto);
+  const pct = Math.min(100, Math.max(0, parseFloat(String(v?.pct ?? "0").replace(",", ".")) || 0));
+  return { monto, pct, total: (subtotal * pct) / 100 + monto };
 }
 
 /* --------------------------------------------------- encabezado ---- */

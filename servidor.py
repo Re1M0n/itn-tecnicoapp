@@ -109,6 +109,10 @@ class OrdenIn(BaseModel):
     problema: str = ""
     diagnostico: str = ""
     fecha_prometida: str = ""
+    descuento: float = 0.0
+    descuento_pct: float = 0.0
+    recargo: float = 0.0
+    recargo_pct: float = 0.0
     items: list[ItemIn] = []
 
 
@@ -118,7 +122,18 @@ class PresupuestoIn(BaseModel):
     modalidad: str = "En taller"
     problema: str = ""
     validez_dias: int = 30
+    descuento: float = 0.0
+    descuento_pct: float = 0.0
+    recargo: float = 0.0
+    recargo_pct: float = 0.0
     items: list[ItemIn] = []
+
+
+class AjusteIn(BaseModel):
+    descuento: float = 0.0
+    descuento_pct: float = 0.0
+    recargo: float = 0.0
+    recargo_pct: float = 0.0
 
 
 class TicketIn(BaseModel):
@@ -232,6 +247,7 @@ def _orden_resumen(db: DB, o):
     d = _d(o)
     d["cliente_nombre"] = db.nombre_cliente(o["cliente_id"])
     d["equipo_txt"] = db.descripcion_equipo(o["equipo_id"]) if o["equipo_id"] else ""
+    d["subtotal"] = round(db.subtotal_orden(o["id"]), 2)
     d["total"] = round(db.total_orden(o["id"]), 2)
     d["saldo"] = round(d["total"] - (o["adelanto"] or 0), 2)
     return d
@@ -241,6 +257,7 @@ def _presupuesto_resumen(db: DB, p):
     d = _d(p)
     d["cliente_nombre"] = db.nombre_cliente(p["cliente_id"])
     d["equipo_txt"] = db.descripcion_equipo(p["equipo_id"]) if p["equipo_id"] else ""
+    d["subtotal"] = round(db.subtotal_presupuesto(p["id"]), 2)
     d["total"] = round(db.total_presupuesto(p["id"]), 2)
     return d
 
@@ -385,9 +402,28 @@ def api_resumen(db: DB = D):
     facturado_mes = sum(db.total_orden(o["id"]) for o in entregadas if o["entregado_fecha"].startswith(mes))
     facturado_total = sum(db.total_orden(o["id"]) for o in entregadas)
     activas = db.ordenes_activas()
-    saldo_pendiente = sum(
-        db.total_orden(o["id"]) - (o["adelanto"] or 0) for o in activas
-    )
+    # Saldo por cobrar por orden, nunca negativo. Se calcula una sola vez y se
+    # reutiliza para el total y para el desglose por cliente: así la tarjeta
+    # del panel y su tooltip siempre coinciden.
+    saldos_orden = [
+        (o["cliente_id"], max(0.0, db.total_orden(o["id"]) - (o["adelanto"] or 0)))
+        for o in activas
+    ]
+    saldo_pendiente = sum(s for _, s in saldos_orden)
+    saldo_por_cliente = {}
+    for cid, saldo in saldos_orden:
+        if saldo > 0.001:
+            if cid not in saldo_por_cliente:
+                saldo_por_cliente[cid] = {
+                    "id": cid,
+                    "cliente": db.nombre_cliente(cid),
+                    "saldo": 0.0,
+                }
+            saldo_por_cliente[cid]["saldo"] += saldo
+    saldo_por_cliente = [
+        {"id": c["id"], "cliente": c["cliente"], "saldo": round(c["saldo"], 2)}
+        for c in sorted(saldo_por_cliente.values(), key=lambda x: -x["saldo"])
+    ]
     conteo = {}
     for e in ESTADOS_ORDEN:
         conteo[e] = 0
@@ -411,6 +447,7 @@ def api_resumen(db: DB = D):
         "facturado_mes": round(facturado_mes, 2),
         "facturado_total": round(facturado_total, 2),
         "saldo_pendiente": round(max(0, saldo_pendiente), 2),
+        "saldo_por_cliente": saldo_por_cliente,
         "ordenes_por_estado": conteo,
         "ultimas_ordenes": [_orden_resumen(db, o) for o in activas[:5]],
     }
@@ -556,6 +593,8 @@ def api_crear_orden(entrada: OrdenIn, db: DB = D):
     oid = servicios.crear_orden(
         db, entrada.cliente_id, entrada.equipo_id, entrada.modalidad,
         entrada.problema, entrada.diagnostico, entrada.fecha_prometida, items,
+        descuento=entrada.descuento, recargo=entrada.recargo,
+        descuento_pct=entrada.descuento_pct, recargo_pct=entrada.recargo_pct,
     )
     return _orden_resumen(db, db.orden(oid))
 
@@ -607,6 +646,17 @@ def api_quitar_item(oid: str, idx: int, db: DB = D):
     if not servicios.quitar_item(db, oid, idx):
         raise HTTPException(400, "Ítem no válido.")
     return {"items": [_d(r) for r in db.orden_items(oid)], "total": db.total_orden(oid)}
+
+
+@app.post("/api/ordenes/{oid}/ajuste")
+def api_ajuste_orden(oid: str, entrada: AjusteIn, db: DB = D):
+    """Aplica un descuento y/o un aumento (monto fijo y/o porcentaje) al total."""
+    if not servicios.ajustar_orden(
+        db, oid, entrada.descuento, entrada.recargo,
+        entrada.descuento_pct, entrada.recargo_pct,
+    ):
+        raise HTTPException(404, "Orden no encontrada.")
+    return _orden_resumen(db, db.orden(oid))
 
 
 @app.post("/api/ordenes/{oid}/adelanto")
@@ -677,6 +727,8 @@ def api_crear_presupuesto(entrada: PresupuestoIn, db: DB = D):
     pid = servicios.crear_presupuesto(
         db, entrada.cliente_id, entrada.equipo_id, entrada.modalidad,
         entrada.problema, entrada.validez_dias, items,
+        descuento=entrada.descuento, recargo=entrada.recargo,
+        descuento_pct=entrada.descuento_pct, recargo_pct=entrada.recargo_pct,
     )
     return _presupuesto_resumen(db, db.presupuesto(pid))
 
@@ -722,6 +774,17 @@ def api_quitar_item_presupuesto(pid: str, idx: int, db: DB = D):
     if not servicios.quitar_item_presupuesto(db, pid, idx):
         raise HTTPException(400, "Ítem no válido.")
     return {"items": [_d(r) for r in db.presupuesto_items(pid)], "total": db.total_presupuesto(pid)}
+
+
+@app.post("/api/presupuestos/{pid}/ajuste")
+def api_ajuste_presupuesto(pid: str, entrada: AjusteIn, db: DB = D):
+    """Aplica un descuento y/o un aumento (monto fijo y/o porcentaje) al total."""
+    if not servicios.ajustar_presupuesto(
+        db, pid, entrada.descuento, entrada.recargo,
+        entrada.descuento_pct, entrada.recargo_pct,
+    ):
+        raise HTTPException(404, "Presupuesto no encontrado.")
+    return _presupuesto_resumen(db, db.presupuesto(pid))
 
 
 @app.post("/api/presupuestos/{pid}/convertir")
@@ -1213,6 +1276,19 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
         f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
         for i, it in enumerate(items, 1)
     )
+    ajustes = ""
+    for txt, monto, pct in (
+        ("DESCUENTO", o["descuento"], o["descuento_pct"]),
+        ("AUMENTO", o["recargo"], o["recargo_pct"]),
+    ):
+        if (monto or 0) > 0 or (pct or 0) > 0:
+            comps = []
+            if (pct or 0) > 0:
+                comps.append(f"{pct:g}%")
+            if (monto or 0) > 0:
+                comps.append(f"${monto:.2f}")
+            signo = "-" if txt == "DESCUENTO" else "+"
+            ajustes += f"<tr><td>{txt}</td><td class='r'>{signo}{' + '.join(comps)}</td></tr>"
     cliente = f"{_esc(c['nombre'])} — {_esc(c['telefono'])}" if c else "—"
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · {_esc(neg['nombre'])}</title>
@@ -1254,6 +1330,7 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
   </table>
   <div class="sep"></div>
   <table>
+    {ajustes}
     <tr><td>TOTAL</td><td class="r">${total:.2f}</td></tr>
     <tr><td>ADELANTO</td><td class="r">${o['adelanto']:.2f}</td></tr>
     <tr class="saldo"><td>SALDO A ABONAR</td><td class="r">${max(0.0, total - o['adelanto']):.2f}</td></tr>

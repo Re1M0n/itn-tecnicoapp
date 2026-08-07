@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, fechaLinda, hoy, urlTicketRetiro } from "../api.js";
-import { Badge, Campo, Cargando, Modal, Pagina, Prioridad, Vacio, toast } from "../components.jsx";
+import { Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Prioridad, Vacio, toast } from "../components.jsx";
 import { Ticket, Truck, Plus, Printer, Trash, ArrowCounterClockwise } from "@phosphor-icons/react";
 
 /* ============================================================ tickets ==== */
@@ -8,7 +8,6 @@ export function Tickets() {
   const [pest, setPest] = useState("abiertos");
   const [lista, setLista] = useState(null);
   const [modal, setModal] = useState(false);
-  const [clientes, setClientes] = useState([]);
   const [avanceDe, setAvanceDe] = useState(null);
   const [textoAvance, setTextoAvance] = useState("");
 
@@ -19,7 +18,6 @@ export function Tickets() {
 
   useEffect(() => {
     cargar();
-    api.clientes().then(setClientes).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -181,7 +179,7 @@ export function Tickets() {
 
       {modal && (
         <Modal titulo="Nuevo ticket" onCerrar={() => setModal(false)}>
-          <TicketForm clientes={clientes} onGuardar={crear} onCancelar={() => setModal(false)} />
+          <TicketForm onGuardar={crear} onCancelar={() => setModal(false)} />
         </Modal>
       )}
 
@@ -210,7 +208,7 @@ export function Tickets() {
   );
 }
 
-function TicketForm({ clientes, onGuardar, onCancelar }) {
+function TicketForm({ onGuardar, onCancelar }) {
   const [f, setF] = useState({ cliente_id: "", asunto: "", modo: "Remoto", prioridad: "Media", descripcion: "", sesion_remota: "" });
   const [enviando, setEnviando] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -231,17 +229,14 @@ function TicketForm({ clientes, onGuardar, onCancelar }) {
     <>
       <div className="rejilla">
         <Campo etiqueta="Cliente *" completo>
-          <select value={f.cliente_id} onChange={set("cliente_id")}>
-            <option value="">— Elegí un cliente —</option>
-            {clientes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre}
-              </option>
-            ))}
-          </select>
+          <ClienteBuscador
+            valor={f.cliente_id}
+            onElegir={(cid) => setF((prev) => ({ ...prev, cliente_id: cid }))}
+            autoFocus
+          />
         </Campo>
         <Campo etiqueta="Asunto *" completo>
-          <input value={f.asunto} onChange={set("asunto")} placeholder="Ej: no sincroniza el correo" autoFocus />
+          <input value={f.asunto} onChange={set("asunto")} placeholder="Ej: no sincroniza el correo" />
         </Campo>
         <Campo etiqueta="Modo">
           <select value={f.modo} onChange={set("modo")}>
@@ -283,7 +278,6 @@ export function Retiros() {
   const [pest, setPest] = useState("pendientes");
   const [lista, setLista] = useState(null);
   const [modal, setModal] = useState(false);
-  const [clientes, setClientes] = useState([]);
 
   const cargar = (e = pest) => {
     setPest(e);
@@ -292,7 +286,6 @@ export function Retiros() {
 
   useEffect(() => {
     cargar();
-    api.clientes().then(setClientes).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -425,14 +418,14 @@ export function Retiros() {
 
       {modal && (
         <Modal titulo="Programar retiro / entrega" onCerrar={() => setModal(false)}>
-          <RetiroForm clientes={clientes} onGuardar={crear} onCancelar={() => setModal(false)} />
+          <RetiroForm onGuardar={crear} onCancelar={() => setModal(false)} />
         </Modal>
       )}
     </>
   );
 }
 
-function RetiroForm({ clientes, onGuardar, onCancelar }) {
+function RetiroForm({ onGuardar, onCancelar }) {
   const [f, setF] = useState({ cliente_id: "", tipo: "Retiro", fecha: hoy(), direccion: "", descripcion: "", orden_id: "" });
   const [enviando, setEnviando] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -452,14 +445,11 @@ function RetiroForm({ clientes, onGuardar, onCancelar }) {
     <>
       <div className="rejilla">
         <Campo etiqueta="Cliente *" completo>
-          <select value={f.cliente_id} onChange={set("cliente_id")}>
-            <option value="">— Elegí un cliente —</option>
-            {clientes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre}
-              </option>
-            ))}
-          </select>
+          <ClienteBuscador
+            valor={f.cliente_id}
+            onElegir={(cid) => setF((prev) => ({ ...prev, cliente_id: cid }))}
+            autoFocus
+          />
         </Campo>
         <Campo etiqueta="Tipo">
           <select value={f.tipo} onChange={set("tipo")}>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, fechaLinda } from "../api.js";
-import { Badge, Campo, Cargando, EquipoForm, Modal, Pagina, Panel, Prioridad, Vacio, toast } from "../components.jsx";
+import { Badge, Campo, Cargando, ClienteBuscador, EquipoForm, Modal, Pagina, Panel, Prioridad, Vacio, toast } from "../components.jsx";
 import { navegar } from "../router.jsx";
-import { Users, Plus, MagnifyingGlass, PencilSimple, Trash, Monitor, Wrench, Ticket, Truck } from "@phosphor-icons/react";
+import { Users, Plus, PencilSimple, Trash, Monitor, Wrench, Ticket, Truck } from "@phosphor-icons/react";
 
 const TIPOS = ["Particular", "Empresa"];
 
@@ -77,16 +77,13 @@ export function ClientesLista() {
   const cargar = (texto = "") =>
     api.clientes(texto).then(setLista).catch((e) => toast(e.message, "error"));
 
+  // El texto del combobox filtra la tabla (con su propio debounce; el
+  // desplegable del buscador tiene el suyo y navega al elegir).
   useEffect(() => {
-    cargar();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const onBuscar = (e) => {
-    setQ(e.target.value);
     clearTimeout(tiempo.current);
-    tiempo.current = setTimeout(() => cargar(e.target.value), 250);
-  };
+    tiempo.current = setTimeout(() => cargar(q), 250);
+    return () => clearTimeout(tiempo.current);
+  }, [q]);
 
   const crear = async (f) => {
     await api.crearCliente(f);
@@ -107,9 +104,13 @@ export function ClientesLista() {
           </button>
         }
       />
-      <div className="buscador" style={{ maxWidth: 420, marginBottom: 16 }}>
-        <MagnifyingGlass size={16} weight="bold" />
-        <input value={q} onChange={onBuscar} placeholder="Buscar por nombre, teléfono o email…" />
+      <div style={{ maxWidth: 420, marginBottom: 16 }}>
+        <ClienteBuscador
+          valor=""
+          onTexto={setQ}
+          onElegir={(cid) => cid && navegar(`/clientes/${cid}`)}
+          placeholder="Buscar por nombre, teléfono o email…"
+        />
       </div>
 
       {!lista ? (
@@ -244,6 +245,22 @@ export function ClienteDetalle({ id }) {
           </>
         }
       />
+
+      <section className="panel" style={{ marginBottom: 16, padding: "12px 14px" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ flex: 1 }}>
+            <ClienteBuscador
+              key={id}
+              valor=""
+              onElegir={(cid) => cid && navegar(`/clientes/${cid}`)}
+              placeholder="Cambiar de cliente: escribí y elegí una coincidencia…"
+            />
+          </div>
+          <button className="btn btn-primario" onClick={() => navegar(`/ordenes/nueva?cliente=${id}`)}>
+            <Plus size={15} weight="bold" /> Crear orden
+          </button>
+        </div>
+      </section>
 
       <div className="dos-col" style={{ marginBottom: 16 }}>
         <Panel titulo="Contacto">

@@ -94,6 +94,7 @@ export const api = {
   agregarItem: (id, d) => req("POST", `/ordenes/${id}/items`, d),
   quitarItem: (id, idx) => req("DELETE", `/ordenes/${id}/items/${idx}`),
   adelanto: (id, valor) => req("POST", `/ordenes/${id}/adelanto`, { adelanto: valor }),
+  ajusteOrden: (id, d) => req("POST", `/ordenes/${id}/ajuste`, d),
   whatsapp: (id) => req("GET", `/ordenes/${id}/whatsapp`),
 
   // presupuestos
@@ -104,6 +105,7 @@ export const api = {
   agregarItemPresupuesto: (id, d) => req("POST", `/presupuestos/${id}/items`, d),
   quitarItemPresupuesto: (id, idx) => req("DELETE", `/presupuestos/${id}/items/${idx}`),
   convertirPresupuesto: (id) => req("POST", `/presupuestos/${id}/convertir`),
+  ajustePresupuesto: (id, d) => req("POST", `/presupuestos/${id}/ajuste`, d),
   whatsappPresupuesto: (id) => req("GET", `/presupuestos/${id}/whatsapp`),
 
   // tickets

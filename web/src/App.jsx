@@ -395,7 +395,20 @@ function Setup({ config, alCompletar, tema, cambiar }) {
 
 function Logo({ config, compacto = false }) {
   return (
-    <div className="marca">
+    <a
+      className="marca marca-enlace"
+      role="link"
+      tabIndex={0}
+      onClick={() => navegar("/")}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          navegar("/");
+        }
+      }}
+      title="Ir al panel de control"
+      aria-label="Ir al panel de control"
+    >
       <span className="marca-caja">
         {config.logo ? <LogoImg /> : (config.nombre || "T").slice(0, 3).toUpperCase()}
       </span>
@@ -408,7 +421,7 @@ function Logo({ config, compacto = false }) {
           </>
         )}
       </span>
-    </div>
+    </a>
   );
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, dinero, fechaLinda, parseMoney, urlPresupuesto } from "../api.js";
-import { Badge, Campo, Cargando, Modal, Pagina, Panel, Vacio, toast } from "../components.jsx";
+import { AjusteEntrada, Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Panel, Vacio, toast, valorAjuste } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import {
   Receipt, Plus, MagnifyingGlass, Trash, Printer, WhatsappLogo, ArrowRight, ClipboardText,
@@ -185,7 +185,6 @@ function SelectorPrecios({ onElegir, onCerrar }) {
 
 /* ============================================================ nueva ==== */
 export function PresupuestoNueva({ clienteInicial = "" }) {
-  const [clientes, setClientes] = useState(null);
   const [equipos, setEquipos] = useState([]);
   const [f, setF] = useState({
     cliente_id: clienteInicial || "",
@@ -197,13 +196,16 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
   const [items, setItems] = useState([]);
   const [selector, setSelector] = useState(false);
   const [manual, setManual] = useState({ descripcion: "", cantidad: 1, precio_unitario: "" });
+  const [ajuste, setAjuste] = useState({
+    desc: { modo: "$", monto: "", pct: "" },
+    rec: { modo: "$", monto: "", pct: "" },
+  });
   const [enviando, setEnviando] = useState(false);
   const [proveedores, setProveedores] = useState([]);
 
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
-    api.clientes().then(setClientes).catch((e) => toast(e.message, "error"));
     api.proveedores().then(setProveedores).catch(() => {});
   }, []);
 
@@ -262,14 +264,25 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
     setManual({ descripcion: "", cantidad: 1, precio_unitario: "" });
   };
 
-  const total = items.reduce((a, it) => a + it.cantidad * it.precio_unitario, 0);
+  const subtotal = items.reduce((a, it) => a + it.cantidad * it.precio_unitario, 0);
+  const dAjuste = valorAjuste(ajuste.desc, subtotal);
+  const rAjuste = valorAjuste(ajuste.rec, subtotal);
+  const total = Math.max(0, subtotal - dAjuste.total + rAjuste.total);
 
   const guardar = async () => {
     if (!f.cliente_id) return toast("Elegí el cliente.", "error");
     if (items.length === 0) return toast("Agregá al menos un ítem.", "error");
     setEnviando(true);
     try {
-      const p = await api.crearPresupuesto({ ...f, validez_dias: parseInt(f.validez_dias, 10) || 30, items });
+      const p = await api.crearPresupuesto({
+        ...f,
+        validez_dias: parseInt(f.validez_dias, 10) || 30,
+        items,
+        descuento: dAjuste.monto,
+        descuento_pct: dAjuste.pct,
+        recargo: rAjuste.monto,
+        recargo_pct: rAjuste.pct,
+      });
       toast("Presupuesto creado.");
       navegar(`/presupuestos/${p.id}`);
     } catch (e) {
@@ -298,17 +311,11 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
         <Panel titulo="Datos del presupuesto">
           <div className="rejilla">
             <Campo etiqueta="Cliente *" completo>
-              <select value={f.cliente_id} onChange={(e) => elegirCliente(e.target.value)}>
-                <option value="">— Elegí un cliente —</option>
-                {(clientes || []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nombre} ({c.id})
-                  </option>
-                ))}
-              </select>
+              <ClienteBuscador valor={f.cliente_id} onElegir={elegirCliente} autoFocus />
               {!f.cliente_id && (
                 <span className="ayuda">
-                  ¿No está? <a onClick={() => navegar("/clientes")}>Cargalo en Clientes</a>
+                  Escribí el nombre, teléfono o email y elegí una coincidencia. ¿No está?{" "}
+                  <a onClick={() => navegar("/clientes")}>Cargalo en Clientes</a>
                 </span>
               )}
             </Campo>
@@ -466,20 +473,54 @@ export function PresupuestoNueva({ clienteInicial = "" }) {
             </div>
           </div>
 
+          <div className="rejilla" style={{ marginBottom: 10 }}>
+            <AjusteEntrada
+              etiqueta="Descuento"
+              valor={ajuste.desc}
+              onCambio={(v) => setAjuste({ ...ajuste, desc: v })}
+            />
+            <AjusteEntrada
+              etiqueta="Aumento"
+              valor={ajuste.rec}
+              onCambio={(v) => setAjuste({ ...ajuste, rec: v })}
+            />
+          </div>
+
           <div
             style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
+              display: "grid",
+              gap: 5,
               borderTop: "1px solid var(--borde)",
               marginTop: 14,
               paddingTop: 12,
             }}
           >
-            <span className="dim">TOTAL</span>
-            <span className="mono" style={{ fontSize: 20, fontWeight: 700 }}>
-              {dinero(total)}
-            </span>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span className="dim">SUBTOTAL</span>
+              <span className="mono">{dinero(subtotal)}</span>
+            </div>
+            {dAjuste.total > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="dim">Descuento</span>
+                <span className="mono" style={{ color: "var(--rojo)" }}>
+                  −{dinero(dAjuste.total)}{dAjuste.pct > 0 ? ` (${dAjuste.pct}%)` : ""}
+                </span>
+              </div>
+            )}
+            {rAjuste.total > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between" }}>
+                <span className="dim">Aumento</span>
+                <span className="mono" style={{ color: "var(--ambar)" }}>
+                  +{dinero(rAjuste.total)}{rAjuste.pct > 0 ? ` (${rAjuste.pct}%)` : ""}
+                </span>
+              </div>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span className="dim">TOTAL</span>
+              <span className="mono" style={{ fontSize: 20, fontWeight: 700 }}>
+                {dinero(total)}
+              </span>
+            </div>
           </div>
         </Panel>
       </div>
@@ -494,12 +535,31 @@ export function PresupuestoDetalle({ id }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState("");
   const [selector, setSelector] = useState(false);
+  const [ajuste, setAjuste] = useState({
+    desc: { modo: "$", monto: "", pct: "" },
+    rec: { modo: "$", monto: "", pct: "" },
+  });
+  const [editandoAjuste, setEditandoAjuste] = useState(false);
   const [proveedores, setProveedores] = useState([]);
 
   const cargar = () =>
     api
       .presupuesto(id)
-      .then(setD)
+      .then((r) => {
+        setD(r);
+        setAjuste({
+          desc: {
+            modo: (r.presupuesto.descuento_pct || 0) > 0 ? "%" : "$",
+            monto: String(r.presupuesto.descuento ?? 0),
+            pct: String(r.presupuesto.descuento_pct ?? 0),
+          },
+          rec: {
+            modo: (r.presupuesto.recargo_pct || 0) > 0 ? "%" : "$",
+            monto: String(r.presupuesto.recargo ?? 0),
+            pct: String(r.presupuesto.recargo_pct ?? 0),
+          },
+        });
+      })
       .catch((e) => setError(e.message));
 
   useEffect(() => {
@@ -542,6 +602,24 @@ export function PresupuestoDetalle({ id }) {
   const quitarItem = (idx) => {
     if (!confirm("¿Quitar este ítem?")) return;
     api.quitarItemPresupuesto(id, idx).then(cargar).catch((e) => toast(e.message, "error"));
+  };
+
+  const guardarAjuste = async () => {
+    const d = valorAjuste(ajuste.desc);
+    const r = valorAjuste(ajuste.rec);
+    try {
+      await api.ajustePresupuesto(id, {
+        descuento: d.monto,
+        descuento_pct: d.pct,
+        recargo: r.monto,
+        recargo_pct: r.pct,
+      });
+      toast("Ajuste guardado.");
+      setEditandoAjuste(false);
+      cargar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
   };
 
   const convertir = async () => {
@@ -632,8 +710,59 @@ export function PresupuestoDetalle({ id }) {
         <Panel titulo="Totales">
           <div className="info-grid">
             <div className="campo-dato">
+              <div className="clave">Subtotal</div>
+              <div className="valor mono">{dinero(p.subtotal)}</div>
+            </div>
+            <div className="campo-dato">
+              <div className="clave">Descuento</div>
+              <div className="valor mono" style={{ color: (p.descuento || 0) > 0 || (p.descuento_pct || 0) > 0 ? "var(--rojo)" : undefined }}>
+                {(p.descuento || 0) > 0 || (p.descuento_pct || 0) > 0
+                  ? `−${[p.descuento ? dinero(p.descuento) : null, p.descuento_pct ? `${p.descuento_pct}%` : null].filter(Boolean).join(" ")}`
+                  : dinero(0)}
+              </div>
+            </div>
+            <div className="campo-dato">
+              <div className="clave">Aumento</div>
+              <div className="valor mono" style={{ color: (p.recargo || 0) > 0 || (p.recargo_pct || 0) > 0 ? "var(--ambar)" : undefined }}>
+                {(p.recargo || 0) > 0 || (p.recargo_pct || 0) > 0
+                  ? `+${[p.recargo ? dinero(p.recargo) : null, p.recargo_pct ? `${p.recargo_pct}%` : null].filter(Boolean).join(" ")}`
+                  : dinero(0)}
+              </div>
+            </div>
+            <div className="campo-dato">
               <div className="clave">Total del presupuesto</div>
               <div className="valor grande mono">{dinero(p.total)}</div>
+            </div>
+            <div className="campo-dato" style={{ gridColumn: "1 / -1" }}>
+              <div className="clave">Ajuste (descuento / aumento)</div>
+              {editandoAjuste ? (
+                <div style={{ display: "flex", gap: 6, marginTop: 4, flexWrap: "wrap", alignItems: "flex-start" }}>
+                  <div style={{ display: "grid", gap: 6, flex: 1, minWidth: 210 }}>
+                    <AjusteEntrada
+                      etiqueta="Descuento"
+                      valor={ajuste.desc}
+                      onCambio={(v) => setAjuste({ ...ajuste, desc: v })}
+                    />
+                    <AjusteEntrada
+                      etiqueta="Aumento"
+                      valor={ajuste.rec}
+                      onCambio={(v) => setAjuste({ ...ajuste, rec: v })}
+                    />
+                  </div>
+                  <button className="btn btn-mini btn-primario" onClick={guardarAjuste}>
+                    Guardar
+                  </button>
+                  <button className="btn btn-mini" onClick={() => setEditandoAjuste(false)}>
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <div className="valor">
+                  <button className="btn btn-enlace" onClick={() => setEditandoAjuste(true)}>
+                    Editar descuento / aumento
+                  </button>
+                </div>
+              )}
             </div>
             <div className="campo-dato" style={{ gridColumn: "1 / -1" }}>
               <div className="clave">Pasos</div>

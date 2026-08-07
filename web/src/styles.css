@@ -544,6 +544,26 @@ a:hover {
   letter-spacing: 0.2em;
   text-transform: uppercase;
 }
+/* la marca (logo + nombre) es un enlace que vuelve al panel */
+.marca-enlace {
+  cursor: pointer;
+  color: inherit; /* el <a> no pinta el nombre con el color del acento */
+  border-radius: 14px;
+  transition: transform 0.2s var(--curva);
+}
+.marca-enlace:hover {
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+.marca-enlace:hover .marca-caja {
+  border-color: var(--acento-borde);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 22px var(--acento-resplandor);
+}
+.marca-enlace:active {
+  transform: translateY(0) scale(0.99);
+}
 
 .nav-seccion {
   font-size: 10px;
@@ -1258,6 +1278,128 @@ a:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* tarjeta clicable: flecha que aparece al pasar el cursor */
+.tarjeta-clic {
+  cursor: pointer;
+}
+.tarjeta-clic::after {
+  content: "→";
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: 13px;
+  color: var(--acento);
+  opacity: 0;
+  transform: translate(-3px, 3px);
+  transition:
+    opacity 0.2s var(--curva),
+    transform 0.2s var(--curva);
+  pointer-events: none;
+}
+.tarjeta-clic:hover::after,
+.tarjeta-clic:focus-visible::after {
+  opacity: 1;
+  transform: none;
+}
+
+/* tooltip de la tarjeta "Saldo por cobrar": desglose por cliente al hover.
+   Un puente invisible (solo en hover) une la tarjeta con el tooltip para que
+   el cursor pueda cruzar el hueco sin que desaparezca. */
+.tarjeta-tooltip:hover::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+  z-index: 31;
+}
+.saldo-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  width: 260px;
+  max-width: calc(100vw - 24px);
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--glass-fuerte);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--borde2);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 1px 0 var(--sombra-inset),
+    0 18px 44px rgba(0, 0, 0, 0.45);
+  padding: 10px 12px;
+  z-index: 30;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.18s var(--curva),
+    transform 0.18s var(--curva),
+    visibility 0.18s;
+}
+.tarjeta-tooltip:hover .saldo-tooltip,
+.tarjeta-tooltip:focus-visible .saldo-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+}
+.saldo-tooltip-tit {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--dim2);
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--fila-borde);
+  margin-bottom: 5px;
+}
+.saldo-tooltip-fila {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 2px;
+  font-size: 12.5px;
+}
+.saldo-tooltip-nombre {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saldo-tooltip-monto {
+  font-family: var(--mono);
+  color: var(--acento);
+  font-weight: 600;
+  white-space: nowrap;
+  font-feature-settings: "tnum";
+}
+.saldo-tooltip-resto {
+  padding: 6px 2px 1px;
+  border-top: 1px dashed var(--fila-borde);
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--dim2);
+}
+/* En pantallas angostas (grilla de 2 columnas) la tarjeta queda en la
+   columna derecha: el tooltip se ancla a su borde derecho para no
+   desbordar el viewport. */
+@media (max-width: 640px) {
+  .saldo-tooltip {
+    left: auto;
+    right: 0;
+    transform: translateY(4px);
+  }
+  .tarjeta-tooltip:hover .saldo-tooltip,
+  .tarjeta-tooltip:focus-visible .saldo-tooltip {
+    transform: translateY(0);
+  }
+}
 
 .dos-col {
   display: grid;
@@ -1654,6 +1796,175 @@ a:hover {
   box-shadow:
     0 0 0 3px var(--acento-anillo),
     0 0 0 1px var(--acento-borde);
+}
+
+/* combobox de cliente: escribir y ver coincidencias al instante */
+.cbuscador {
+  position: relative;
+}
+.cbuscador > svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--dim2);
+  font-size: 15px;
+  pointer-events: none;
+}
+.cbuscador input {
+  width: 100%;
+  background: var(--fondo-campo);
+  border: 1px solid var(--borde2);
+  color: var(--texto);
+  border-radius: var(--r-ctl);
+  padding: 9px 34px 9px 36px;
+  font-size: 14px;
+  transition:
+    border-color 0.2s var(--curva),
+    box-shadow 0.2s var(--curva),
+    background 0.2s var(--curva);
+}
+.cbuscador input:focus {
+  outline: none;
+  border-color: var(--acento-borde);
+  background: var(--bg);
+  box-shadow:
+    0 0 0 3px var(--acento-anillo),
+    0 0 0 1px var(--acento-borde);
+}
+.cbuscador-limpiar {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--panel2);
+  color: var(--dim);
+  cursor: pointer;
+  transition:
+    color 0.15s var(--curva),
+    background 0.15s var(--curva);
+}
+.cbuscador-limpiar:hover {
+  color: var(--rojo);
+  background: var(--rojo-fondo);
+}
+.cbuscador-lista {
+  max-height: 300px;
+  overflow-y: auto;
+  background: var(--glass-fuerte);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--borde2);
+  border-radius: var(--r-ctl);
+  box-shadow:
+    inset 0 1px 0 var(--sombra-inset),
+    0 18px 44px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  animation: cb-entrar 0.16s var(--curva) both;
+}
+@keyframes cb-entrar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.cbuscador-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.12s var(--curva);
+}
+.cbuscador-item:hover,
+.cbuscador-item.activo {
+  background: var(--acento-fondo);
+}
+.cbuscador-vacio {
+  padding: 14px 12px;
+  color: var(--dim);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* entrada de ajuste con unidad $/% */
+.ajuste-entrada {
+  display: grid;
+  gap: 5px;
+}
+.ajuste-etiqueta {
+  font-size: 12px;
+  color: var(--dim);
+  font-weight: 600;
+}
+.ajuste-controles {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+.ajuste-controles input {
+  flex: 1;
+  min-width: 0;
+  background: var(--fondo-campo);
+  border: 1px solid var(--borde2);
+  color: var(--texto);
+  border-radius: var(--r-ctl);
+  padding: 7px 10px;
+  font-size: 14px;
+  transition:
+    border-color 0.2s var(--curva),
+    box-shadow 0.2s var(--curva),
+    background 0.2s var(--curva);
+}
+.ajuste-controles input:focus {
+  outline: none;
+  border-color: var(--acento-borde);
+  background: var(--bg);
+  box-shadow:
+    0 0 0 3px var(--acento-anillo),
+    0 0 0 1px var(--acento-borde);
+}
+.seg {
+  display: inline-flex;
+  align-self: stretch;
+  border: 1px solid var(--borde2);
+  border-radius: var(--r-ctl);
+  overflow: hidden;
+  background: var(--fondo-campo);
+}
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 11px;
+  cursor: pointer;
+  transition:
+    background 0.15s var(--curva),
+    color 0.15s var(--curva);
+}
+.seg-btn:hover {
+  color: var(--texto);
+}
+.seg-btn.activo {
+  background: var(--acento-fondo);
+  color: var(--acento);
+  box-shadow: inset 0 0 0 1px var(--acento-borde2);
 }
 
 /* chips de categoría */

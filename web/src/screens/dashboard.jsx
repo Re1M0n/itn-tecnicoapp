@@ -4,6 +4,26 @@ import { Badge, Cargando, Pagina, Vacio } from "../components.jsx";
 import { navegar } from "../router.jsx";
 import { Wrench, Ticket, Truck, Users, Tag, CheckCircle, Coins, WarningCircle } from "@phosphor-icons/react";
 
+// Desglose rápido de clientes con saldo pendiente (aparece al pasar el cursor
+// sobre la tarjeta "Saldo por cobrar" del panel).
+function SaldoTooltip({ lista }) {
+  if (!lista || lista.length === 0) return null;
+  const visibles = lista.slice(0, 6);
+  const resto = lista.length - visibles.length;
+  return (
+    <div className="saldo-tooltip" role="tooltip">
+      <div className="saldo-tooltip-tit">Clientes con saldo pendiente</div>
+      {visibles.map((c) => (
+        <div className="saldo-tooltip-fila" key={c.id || c.cliente}>
+          <span className="saldo-tooltip-nombre">{c.cliente}</span>
+          <span className="saldo-tooltip-monto">{dinero(c.saldo)}</span>
+        </div>
+      ))}
+      {resto > 0 && <div className="saldo-tooltip-resto">y {resto} más…</div>}
+    </div>
+  );
+}
+
 export function Dashboard() {
   const [r, setR] = useState(null);
   const [error, setError] = useState("");
@@ -19,15 +39,15 @@ export function Dashboard() {
   if (!r) return <Cargando texto="Cargando panel…" />;
 
   const tarjetas = [
-    { n: r.ordenes_activas, l: "Órdenes activas", c: "acento", i: <Wrench size={17} /> },
-    { n: r.listas, l: "Listas para retirar", c: "verde", i: <CheckCircle size={17} /> },
-    { n: r.tickets_abiertos, l: "Tickets abiertos", c: "ambar", i: <Ticket size={17} /> },
-    { n: r.retiros_pendientes, l: "Retiros pendientes", c: "ambar", i: <Truck size={17} /> },
-    { n: dinero(r.facturado_mes), l: "Facturado este mes", c: "verde", i: <Coins size={17} /> },
-    { n: dinero(r.saldo_pendiente), l: "Saldo por cobrar", c: "acento", i: <Coins size={17} /> },
-    { n: r.clientes, l: "Clientes", c: "", i: <Users size={17} /> },
-    { n: r.precios, l: "Precios cargados", c: "", i: <Tag size={17} /> },
-    { n: r.sin_stock, l: "Pendientes de proveedor", c: r.sin_stock > 0 ? "ambar" : "", i: <WarningCircle size={17} /> },
+    { n: r.ordenes_activas, l: "Órdenes activas", c: "acento", i: <Wrench size={17} />, ruta: "/ordenes" },
+    { n: r.listas, l: "Listas para retirar", c: "verde", i: <CheckCircle size={17} />, ruta: "/retiros" },
+    { n: r.tickets_abiertos, l: "Tickets abiertos", c: "ambar", i: <Ticket size={17} />, ruta: "/tickets" },
+    { n: r.retiros_pendientes, l: "Retiros pendientes", c: "ambar", i: <Truck size={17} />, ruta: "/retiros" },
+    { n: dinero(r.facturado_mes), l: "Facturado este mes", c: "verde", i: <Coins size={17} />, ruta: "/ordenes" },
+    { n: dinero(r.saldo_pendiente), l: "Saldo por cobrar", c: "acento", i: <Coins size={17} />, ruta: "/ordenes", tooltip: <SaldoTooltip lista={r.saldo_por_cliente} /> },
+    { n: r.clientes, l: "Clientes", c: "", i: <Users size={17} />, ruta: "/clientes" },
+    { n: r.precios, l: "Precios cargados", c: "", i: <Tag size={17} />, ruta: "/precios" },
+    { n: r.sin_stock, l: "Pendientes de proveedor", c: r.sin_stock > 0 ? "ambar" : "", i: <WarningCircle size={17} />, ruta: "/precios" },
   ];
 
   const haySinStock = (r.sin_stock_items || []).length > 0;
@@ -41,13 +61,27 @@ export function Dashboard() {
       />
       <div className="tablero">
         {tarjetas.map((t) => (
-          <div className="tarjeta" key={t.l}>
+          <div
+            className={`tarjeta tarjeta-clic${t.tooltip ? " tarjeta-tooltip" : ""}`}
+            key={t.l}
+            role="link"
+            tabIndex={0}
+            title={`Ir a ${t.l}`}
+            onClick={() => navegar(t.ruta)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                navegar(t.ruta);
+              }
+            }}
+          >
             <div className={`numero${t.c ? " " + t.c : ""}`}>
               {t.n}
             </div>
             <div className="rotulo">
               {t.i} {t.l}
             </div>
+            {t.tooltip}
           </div>
         ))}
       </div>
