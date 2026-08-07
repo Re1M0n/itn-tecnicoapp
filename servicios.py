@@ -850,7 +850,12 @@ def presupuesto_html(db: DB, pid: str) -> str:
   .tot {{ text-align: right; font-weight: bold; }}
   .estado {{ display: inline-block; padding: 2px 10px; border-radius: 10px; color: #fff;
              background: #0077cc; font-size: 0.85em; }}
-  @media print {{ body {{ margin: 10mm; }} }}
+  .btn-print {{ position: fixed; right: 24px; bottom: 24px; padding: 12px 24px;
+               font-family: inherit; font-size: 15px; font-weight: 700; color: #fff;
+               background: #0077cc; border: none; border-radius: 8px; cursor: pointer;
+               box-shadow: 0 4px 14px rgba(0,0,0,.25); }}
+  .btn-print:hover {{ background: #005fa8; }}
+  @media print {{ body {{ margin: 10mm; }} .btn-print {{ display: none; }} }}
 </style></head><body>
   <h1>{html.escape(neg['nombre'])} · {html.escape(neg['tagline'])}</h1>
   <p class="muted">Reparación y servicios IT — Tel/WhatsApp: {html.escape(neg['telefono'])}</p>
@@ -866,6 +871,7 @@ def presupuesto_html(db: DB, pid: str) -> str:
   </table>
   {detalle_tot}
   <p class="muted">Presupuesto válido por {p['validez_dias']} días. Gracias por confiar en {html.escape(neg['nombre'])}.</p>
+  <button class="btn-print" onclick="window.print()">🖨 Imprimir / PDF</button>
 </body></html>"""
 
 
@@ -910,6 +916,44 @@ def agregar_avance_ticket(db: DB, tid: str, texto: str) -> None:
     hist = json.loads(t["historial"] or "[]")
     hist.append(f"{ahora()} · {texto}")
     db.actualizar("tickets", "id", tid, {"historial": json.dumps(hist, ensure_ascii=False)})
+
+
+def actualizar_ticket_completa(
+    db: DB, tid: str, cliente_id: str, asunto: str, modo: str, prioridad: str,
+    descripcion: str = "", sesion_remota: str = "", avance: str = "",
+) -> bool:
+    """Guarda el ticket completo de una vez: cabecera y avance opcional.
+
+    Es la edición «todo en uno» de un ticket: el editor de la web manda asunto,
+    modo, prioridad, descripción, sesión remota y (opcionalmente) un nuevo
+    avance. El historial registra solo lo que cambió de verdad: si se tocó la
+    cabecera queda «Datos del ticket editados», y si se escribió un avance
+    queda registrado con su hora.
+    """
+    t = db.ticket(tid)
+    if not t:
+        return False
+    cambios = {
+        "cliente_id": cliente_id,
+        "asunto": (asunto or "").strip(),
+        "modo": modo,
+        "prioridad": prioridad,
+        "descripcion": (descripcion or "").strip(),
+        "sesion_remota": (sesion_remota or "").strip(),
+    }
+    entradas = []
+    if any(t[k] != v for k, v in cambios.items()):
+        entradas.append("Datos del ticket editados")
+    av = (avance or "").strip()
+    if av:
+        entradas.append(av)
+    if entradas:
+        hist = json.loads(t["historial"] or "[]")
+        for e in entradas:
+            hist.append(f"{ahora()} · {e}")
+        cambios["historial"] = json.dumps(hist, ensure_ascii=False)
+    db.actualizar("tickets", "id", tid, cambios)
+    return True
 
 
 # ===================================================== RETIRO / ENTREGA ===
@@ -1087,7 +1131,12 @@ def recibo_html(db: DB, oid: str) -> str:
   th {{ background: #eef6fc; }}
   .tot {{ text-align: right; font-weight: bold; }}
   .saldo {{ color: #b8860b; font-size: 1.2em; }}
-  @media print {{ body {{ margin: 10mm; }} }}
+  .btn-print {{ position: fixed; right: 24px; bottom: 24px; padding: 12px 24px;
+               font-family: inherit; font-size: 15px; font-weight: 700; color: #fff;
+               background: #0077cc; border: none; border-radius: 8px; cursor: pointer;
+               box-shadow: 0 4px 14px rgba(0,0,0,.25); }}
+  .btn-print:hover {{ background: #005fa8; }}
+  @media print {{ body {{ margin: 10mm; }} .btn-print {{ display: none; }} }}
 </style></head><body>
   <h1>{html_mod.escape(neg['nombre'])} · {html_mod.escape(neg['tagline'])}</h1>
   <p class="muted">Reparación y servicios IT — Tel/WhatsApp: {html_mod.escape(neg['telefono'])}</p>
@@ -1103,6 +1152,7 @@ def recibo_html(db: DB, oid: str) -> str:
   </table>
   {detalle_tot}
   <p class="muted">Gracias por confiar en {html_mod.escape(neg['nombre'])}.</p>
+  <button class="btn-print" onclick="window.print()">🖨 Imprimir / PDF</button>
 </body></html>"""
     return html
 

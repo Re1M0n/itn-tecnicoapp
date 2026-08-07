@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, fechaLinda, hoy, urlTicketRetiro } from "../api.js";
-import { Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Prioridad, Vacio, toast } from "../components.jsx";
+import { Badge, Campo, Cargando, ClienteBuscador, Modal, Pagina, Panel, Prioridad, Vacio, toast } from "../components.jsx";
+import { navegar } from "../router.jsx";
 import { Ticket, Truck, Plus, Printer, Trash, ArrowCounterClockwise, PencilSimple } from "@phosphor-icons/react";
 
 /* ============================================================ tickets ==== */
@@ -114,8 +115,22 @@ export function Tickets() {
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "flex-start" }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                    <span className="id-celda">{t.id}</span>
-                    <strong>{t.asunto}</strong>
+                    <span
+                      className="id-celda clicable"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => navegar(`/tickets/${t.id}/editar`)}
+                      title="Editar ticket completo"
+                    >
+                      {t.id}
+                    </span>
+                    <strong
+                      className="clicable"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => navegar(`/tickets/${t.id}/editar`)}
+                      title="Editar ticket completo"
+                    >
+                      {t.asunto}
+                    </strong>
                   </div>
                   <div className="dim" style={{ fontSize: 12.5, marginTop: 4 }}>
                     {t.cliente_nombre} · {t.modo}
@@ -524,6 +539,169 @@ function RetiroForm({ inicial, onGuardar, onCancelar }) {
         </button>
         <button className="btn btn-primario" onClick={guardar} disabled={enviando}>
           {inicial ? "Guardar cambios" : "Programar"}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/* ===================================================== editar completo ==== */
+export function TicketEditar({ id }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState("");
+  const [f, setF] = useState(null);
+  const [avance, setAvance] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  const cargar = () =>
+    api
+      .ticket(id)
+      .then((t) => {
+        setD(t);
+        setF({
+          cliente_id: t.cliente_id,
+          asunto: t.asunto || "",
+          modo: t.modo || "Remoto",
+          prioridad: t.prioridad || "Media",
+          descripcion: t.descripcion || "",
+          sesion_remota: t.sesion_remota || "",
+        });
+      })
+      .catch((e) => setError(e.message));
+
+  useEffect(() => {
+    cargar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+
+  const cambiarEstado = async (nuevo) => {
+    try {
+      await api.estadoTicket(id, nuevo);
+      toast(`Ticket → ${nuevo}`);
+      cargar();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  const guardar = async () => {
+    if (!f?.cliente_id) return toast("Elegí el cliente.", "error");
+    if (!(f?.asunto || "").trim()) return toast("El asunto es obligatorio.", "error");
+    setEnviando(true);
+    try {
+      await api.editarTicketCompleta(id, {
+        ...f,
+        asunto: f.asunto.trim(),
+        avance: avance.trim(),
+      });
+      toast("Ticket actualizado.");
+      setAvance("");
+      navegar(`/tickets`);
+    } catch (e) {
+      toast(e.message, "error");
+      setEnviando(false);
+    }
+  };
+
+  if (error) return <Vacio titulo="Ticket no encontrado" detalle={error} />;
+  if (!d || !f) return <Cargando texto="Cargando ticket…" />;
+
+  return (
+    <>
+      <div className="miga">
+        <a onClick={() => navegar("/tickets")}>Tickets</a> / {id}
+      </div>
+      <Pagina
+        etiqueta="Operación"
+        titulo={
+          <span className="detalle-cab">
+            <span className="detalle-titulo">{id}</span>
+            <Badge texto={d.estado} />
+            <Prioridad nivel={d.prioridad} />
+          </span>
+        }
+        sub={`${d.modo} · creado ${fechaLinda(d.creado)}`}
+        acciones={
+          <>
+            {d.estados_posibles.map((e) => (
+              <button key={e} className="btn btn-primario" onClick={() => cambiarEstado(e)}>
+                Pasar a «{e}»
+              </button>
+            ))}
+            <button className="btn" onClick={() => navegar("/tickets")}>
+              Volver
+            </button>
+          </>
+        }
+      />
+
+      <div className="dos-col" style={{ marginBottom: 16 }}>
+        <Panel titulo="Datos del ticket">
+          <div className="rejilla">
+            <Campo etiqueta="Cliente *" completo>
+              <ClienteBuscador valor={f.cliente_id} onElegir={(cid) => setF((prev) => ({ ...prev, cliente_id: cid }))} />
+            </Campo>
+            <Campo etiqueta="Asunto *" completo>
+              <input value={f.asunto} onChange={set("asunto")} placeholder="Ej: no sincroniza el correo" />
+            </Campo>
+            <Campo etiqueta="Modo">
+              <select value={f.modo} onChange={set("modo")}>
+                {["Remoto", "Teléfono", "WhatsApp", "Correo", "Presencial"].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Campo>
+            <Campo etiqueta="Prioridad">
+              <select value={f.prioridad} onChange={set("prioridad")}>
+                {["Baja", "Media", "Alta", "Urgente"].map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </Campo>
+            {f.modo === "Remoto" && (
+              <Campo etiqueta="Sesión remota (AnyDesk / TeamViewer)" completo>
+                <input className="mono" value={f.sesion_remota} onChange={set("sesion_remota")} placeholder="Ej: AnyDesk 123 456 789" />
+              </Campo>
+            )}
+            <Campo etiqueta="Descripción" completo>
+              <textarea rows={3} value={f.descripcion} onChange={set("descripcion")} placeholder="Detalle del problema o consulta" />
+            </Campo>
+          </div>
+        </Panel>
+
+        <Panel titulo="Avances">
+          <div className="rejilla">
+            <Campo etiqueta="Nuevo avance" completo>
+              <textarea
+                rows={3}
+                value={avance}
+                onChange={(e) => setAvance(e.target.value)}
+                placeholder="Ej: reinicié el router y quedó andando; esperando respuesta del cliente"
+              />
+            </Campo>
+          </div>
+          <div className="historial" style={{ marginTop: 6 }}>
+            {(d.historial || []).map((h, i) => {
+              const sep = h.indexOf("·");
+              return (
+                <div className="h-item" key={i}>
+                  <span className="h-fecha">{sep > 0 ? h.slice(0, sep).trim() : ""}</span>
+                  <span className="h-txt">{sep > 0 ? h.slice(sep + 1).trim() : h}</span>
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+      </div>
+
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button className="btn btn-primario" onClick={guardar} disabled={enviando}>
+          <PencilSimple size={16} /> {enviando ? "Guardando…" : "Guardar cambios"}
+        </button>
+        <button className="btn" onClick={() => navegar("/tickets")}>
+          Cancelar
         </button>
       </div>
     </>

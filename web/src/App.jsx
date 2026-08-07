@@ -15,7 +15,7 @@ import { Dashboard } from "./screens/dashboard.jsx";
 import { ClientesLista, ClienteDetalle } from "./screens/clientes.jsx";
 import { OrdenesLista, OrdenNueva, OrdenDetalle, OrdenEditar } from "./screens/ordenes.jsx";
 import { PresupuestosLista, PresupuestoNueva, PresupuestoDetalle, PresupuestoEditar } from "./screens/presupuestos.jsx";
-import { Tickets, Retiros } from "./screens/soporte.jsx";
+import { Tickets, Retiros, TicketEditar } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
 import { Knowledge } from "./screens/knowledge.jsx";
@@ -584,6 +584,8 @@ export default function App() {
     pantalla = <PresupuestoDetalle id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/presupuestos")) {
     pantalla = <PresupuestosLista />;
+  } else if (ruta.startsWith("/tickets/") && ruta.split("/")[3] === "editar") {
+    pantalla = <TicketEditar id={ruta.split("/")[2]} />;
   } else if (ruta.startsWith("/tickets")) {
     pantalla = <Tickets />;
   } else if (ruta.startsWith("/retiros")) {

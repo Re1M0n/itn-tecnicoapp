@@ -194,6 +194,17 @@ class TicketIn(BaseModel):
     sesion_remota: str = ""
 
 
+class TicketCompletaIn(BaseModel):
+    """El ticket entero en un solo PUT: cabecera y un avance opcional."""
+    cliente_id: str = ""
+    asunto: str = ""
+    modo: str = "Remoto"
+    prioridad: str = "Media"
+    descripcion: str = ""
+    sesion_remota: str = ""
+    avance: str = ""
+
+
 class RetiroIn(BaseModel):
     cliente_id: str
     orden_id: str = ""
@@ -1022,6 +1033,18 @@ def api_crear_ticket(entrada: TicketIn, db: DB = D):
     return _d(db.ticket(tid))
 
 
+@app.get("/api/tickets/{tid}")
+def api_ticket(tid: str, db: DB = D):
+    t = db.ticket(tid)
+    if not t:
+        raise HTTPException(404, "Ticket no encontrado.")
+    d = _d(t)
+    d["historial"] = json.loads(t["historial"] or "[]")
+    d["estados_posibles"] = servicios.estados_posibles_ticket(db, tid)
+    d["cliente_nombre"] = db.nombre_cliente(t["cliente_id"])
+    return d
+
+
 @app.put("/api/tickets/{tid}")
 def api_editar_ticket(tid: str, entrada: TicketIn, db: DB = D):
     """Actualiza asunto, modo, prioridad, descripción y sesión de un ticket."""
@@ -1040,6 +1063,25 @@ def api_editar_ticket(tid: str, entrada: TicketIn, db: DB = D):
         "descripcion": entrada.descripcion,
         "sesion_remota": entrada.sesion_remota.strip(),
     })
+    return _d(db.ticket(tid))
+
+
+@app.put("/api/tickets/{tid}/completa")
+def api_editar_ticket_completa(tid: str, entrada: TicketCompletaIn, db: DB = D):
+    """Guarda el ticket completo de una vez (cabecera y un avance opcional)."""
+    t = db.ticket(tid)
+    if not t:
+        raise HTTPException(404, "Ticket no encontrado.")
+    if not entrada.asunto.strip():
+        raise HTTPException(400, "El asunto es obligatorio.")
+    cliente_id = entrada.cliente_id or t["cliente_id"]  # no pisar con vacío
+    if not db.cliente(cliente_id):
+        raise HTTPException(400, "Elegí un cliente válido.")
+    if not servicios.actualizar_ticket_completa(
+        db, tid, cliente_id, entrada.asunto, entrada.modo, entrada.prioridad,
+        entrada.descripcion, entrada.sesion_remota, entrada.avance,
+    ):
+        raise HTTPException(404, "Ticket no encontrado.")
     return _d(db.ticket(tid))
 
 
@@ -1500,13 +1542,13 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
     # mini impresoras portátiles). En 58 mm todo va más compacto y las
     # descripciones se recortan antes.
     if ancho == "58":
-        mm, w, fs, tfs, sfs, recorte = "58", "50mm", "9px", "11px", "11px", 18
+        mm, w, fs, tfs, sfs, recorte = "58", "50mm", "9.5px", "12px", "12px", 17
     else:
-        mm, w, fs, tfs, sfs, recorte = "80", "72mm", "10.5px", "13px", "13px", 26
+        mm, w, fs, tfs, sfs, recorte = "80", "72mm", "11px", "14px", "14px", 25
     # `origen` puede faltar en bases viejas: chequear con keys() (funciona
     # tanto con sqlite3.Row como con los wrappers de postgres/mysql).
     filas = "".join(
-        f"<tr><td>{i}</td><td>{_esc(it['descripcion'][:recorte])}"
+        f"<tr><td class='n'>{i}</td><td class='d'>{_esc(it['descripcion'][:recorte])}"
         f"{_esc('  → pedir' if ('origen' in it.keys() and it['origen'] == 'proveedor') else '')}</td>"
         f"<td>{it['cantidad']}x</td>"
         f"<td class='r'>${it['precio_unitario']:.2f}</td></tr>"
@@ -1530,21 +1572,25 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
 <html lang="es"><head><meta charset="utf-8"><title>Ticket {oid} · {_esc(neg['nombre'])}</title>
 <style>
   @page {{ size: {mm}mm auto; margin: 0; }}
-  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  * {{ margin: 0; padding: 0; box-sizing: border-box;
+     -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
   body {{ width: {w}; margin: 0 auto; padding: 4mm 2mm;
          font-family: 'Consolas','Courier New',monospace; font-size: {fs};
-         color: #000; background: #fff; }}
+         font-weight: 600; color: #000; background: #fff;
+         -webkit-text-stroke: 0.25px #000; }}
   .c {{ text-align: center; }}
   .t {{
-      text-align: center; font-size: {tfs}; font-weight: bold; letter-spacing: 2px;
-      border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
+      text-align: center; font-size: {tfs}; font-weight: 800; letter-spacing: 2px;
+      border: 3px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
   }}
-  .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
+  .sep {{ border-top: 2px dashed #000; margin: 3px 0; }}
   table {{ width: 100%; border-collapse: collapse; }}
   td {{ padding: 1px 0; vertical-align: top; }}
+  td.n {{ padding-right: 4px; }}
+  td.d {{ white-space: nowrap; overflow: hidden; }}
   .r {{ text-align: right; white-space: nowrap; }}
-  .tot {{ font-weight: bold; }}
-  .saldo {{ font-weight: bold; font-size: {sfs}; }}
+  .tot {{ font-weight: 700; }}
+  .saldo {{ font-weight: 800; font-size: {sfs}; }}
   .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
          font-family: inherit; font-size: 13px; font-weight: bold;
          border: 2px solid #000; background: #000; color: #fff; }}
@@ -1558,7 +1604,8 @@ def _ticket_orden_html(db: DB, oid: str, ancho: str = "80") -> str:
     <tr><td colspan="2">Cliente: {cliente}</td></tr>
     {f"<tr><td colspan='2'>Equipo: {equipo}</td></tr>" if equipo else ""}
     <tr><td colspan="2">Problema: {_esc(o['problema'] or '—')}</td></tr>
-    <tr><td>Modalidad: {o['modalidad']}</td><td class="r">Estado: {o['estado']}</td></tr>
+    <tr><td colspan="2">Modalidad: {o['modalidad']}</td></tr>
+    <tr><td colspan="2" class="r">Estado: {o['estado']}</td></tr>
   </table>
   <div class="sep"></div>
   <table>
@@ -1586,25 +1633,27 @@ def _ticket_retiro_html(db: DB, rid: str, ancho: str = "80") -> str:
     detalle = _esc(r["descripcion"])
     neg = config_mod.negocio(db)
     if ancho == "58":
-        mm, w, fs, tfs, big = "58", "50mm", "9px", "13px", "12px"
+        mm, w, fs, tfs, big = "58", "50mm", "9.5px", "14px", "13px"
     else:
-        mm, w, fs, tfs, big = "80", "72mm", "11px", "16px", "14px"
+        mm, w, fs, tfs, big = "80", "72mm", "11.5px", "17px", "15px"
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>{r['tipo']} {rid} · {_esc(neg['nombre'])}</title>
 <style>
   @page {{ size: {mm}mm auto; margin: 0; }}
-  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  * {{ margin: 0; padding: 0; box-sizing: border-box;
+     -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
   body {{ width: {w}; margin: 0 auto; padding: 4mm 2mm;
          font-family: 'Consolas','Courier New',monospace; font-size: {fs};
-         color: #000; background: #fff; }}
+         font-weight: 600; color: #000; background: #fff;
+         -webkit-text-stroke: 0.25px #000; }}
   .c {{ text-align: center; }}
   .t {{
-      text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 2px;
-      border: 2px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
+      text-align: center; font-size: 13px; font-weight: 800; letter-spacing: 2px;
+      border: 3px solid #000; border-radius: 4px; padding: 2px 0; margin-bottom: 2px;
   }}
-  .tipo {{ text-align: center; font-size: {tfs}; font-weight: bold; margin: 4px 0; }}
-  .sep {{ border-top: 1px dashed #000; margin: 3px 0; }}
-  .big {{ font-size: {big}; font-weight: bold; }}
+  .tipo {{ text-align: center; font-size: {tfs}; font-weight: 800; margin: 4px 0; }}
+  .sep {{ border-top: 2px dashed #000; margin: 3px 0; }}
+  .big {{ font-size: {big}; font-weight: 800; }}
   .btn {{ display: block; width: 100%; margin: 4px 0; padding: 8px 0;
          font-family: inherit; font-size: 13px; font-weight: bold;
          border: 2px solid #000; background: #000; color: #fff; }}

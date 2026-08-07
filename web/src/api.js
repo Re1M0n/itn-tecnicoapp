@@ -115,8 +115,10 @@ export const api = {
 
   // tickets
   tickets: (estado = "abiertos") => req("GET", `/tickets?estado=${estado}`),
+  ticket: (id) => req("GET", `/tickets/${id}`),
   crearTicket: (d) => req("POST", "/tickets", d),
   editarTicket: (id, d) => req("PUT", `/tickets/${id}`, d),
+  editarTicketCompleta: (id, d) => req("PUT", `/tickets/${id}/completa`, d),
   estadoTicket: (id, nuevo) => req("POST", `/tickets/${id}/estado`, { nuevo }),
   avanceTicket: (id, texto) => req("POST", `/tickets/${id}/avance`, { texto }),
   borrarTicket: (id) => req("DELETE", `/tickets/${id}`),
