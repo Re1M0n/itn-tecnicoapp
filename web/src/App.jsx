@@ -19,6 +19,8 @@ import { Tickets, Retiros, TicketEditar } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
 import { Knowledge } from "./screens/knowledge.jsx";
+import { SuperadminPanel } from "./screens/superadmin.jsx";
+import { NoEncontrado } from "./screens/noencontrado.jsx";
 import {
   SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
   List, X, Storefront, SignOut, FolderSimple, Sun, Moon,
@@ -459,6 +461,8 @@ function Salir({ i }) {
 export default function App() {
   const ruta = useRuta();
   const [listo, setListo] = useState(false);
+  const [modo, setModo] = useState("standalone");
+  const [noEncontrado, setNoEncontrado] = useState(false);
   const [autenticado, setAutenticado] = useState(false);
   const [setupPendiente, setSetupPendiente] = useState(false);
   const [config, setConfig] = useState({ nombre: "Tecnicoapp", tagline: "" });
@@ -507,6 +511,7 @@ export default function App() {
     api
       .auth()
       .then((r) => {
+        setModo(r.modo || "standalone");
         setConfig(r.config || config);
         // El acento y el modo día/noche son preferencias de instalación:
         // si la base ya tiene valor, vale en todos los dispositivos (pisa
@@ -519,7 +524,10 @@ export default function App() {
         }
         setListo(true);
       })
-      .catch(() => {
+      .catch((e) => {
+        // Subdominio del SaaS sin negocio registrado (o host no reconocido):
+        // el backend responde 404 → pantalla dedicada en vez del login genérico.
+        if (e && e.status === 404) setNoEncontrado(true);
         setAutenticado(false);
         setListo(true);
       });
@@ -541,6 +549,10 @@ export default function App() {
   }, [drawer]);
 
   if (!listo) return null;
+  if (noEncontrado) return <NoEncontrado />;
+  // En el dominio raíz del SaaS se muestra el panel del superadmin (con su
+  // propio login); el resto (tenant o instalación única) usa la app normal.
+  if (modo === "superadmin") return <SuperadminPanel />;
   if (!autenticado)
     return <Login config={config} tema={tema} cambiar={cambiarTema} alEntrar={(r) => {
       setConfig(r.config || config);

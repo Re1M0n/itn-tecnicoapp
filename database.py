@@ -22,7 +22,9 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
-CARPETA_DATOS = Path(__file__).resolve().parent / "data"
+# Carpeta de datos: se puede mover con ITN_DATOS (ej. en tests o en Docker
+# con un volumen dedicado). Todo lo demás (itn.db, saas.db, tenants/) cuelga de acá.
+CARPETA_DATOS = Path(os.environ.get("ITN_DATOS", "") or Path(__file__).resolve().parent / "data")
 # La base se elige con ITN_DB (ruta de archivo o URL de conexión) o con
 # DATABASE_URL (convención estándar en Docker / Portainer).
 _ITN_DB = os.environ.get("ITN_DB") or os.environ.get("DATABASE_URL") or ""
@@ -818,7 +820,14 @@ class DB:
         return destino
 
     def listar_backups(self):
-        carpeta = CARPETA_DATOS / "backups"
+        # SQLite: cada base respalda en su propia carpeta (al lado del archivo),
+        # así los backups de cada tenant del SaaS no se mezclan con los de la
+        # instalación raíz ni con los de otros negocios. Los motores externos
+        # (Postgres/MySQL) usan la carpeta global de datos.
+        if self.motor == "sqlite":
+            carpeta = self._ruta_archivo.parent / "backups"
+        else:
+            carpeta = CARPETA_DATOS / "backups"
         return sorted(carpeta.glob("*.zip"), reverse=True) if carpeta.exists() else []
 
     def restaurar_backup(self, archivo: Path) -> None:

@@ -21,11 +21,14 @@ import html
 import json
 import os
 import secrets
+import smtplib
 import tempfile
 import time
 from contextlib import asynccontextmanager
 from datetime import date
+from email.message import EmailMessage
 from pathlib import Path
+from urllib.parse import quote
 
 import config as config_mod
 import kb
@@ -44,29 +47,76 @@ DIST = CARPETA_APP / "web" / "dist"
 TOKEN = os.environ.get("ITN_TOKEN", "").strip()
 _hubo_cambios = False
 
-# Sesiones de login: token de sesión -> expiración (epoch). En memoria,
-# alcanza para una app de taller (al reiniciar el servidor se vuelve a entrar).
-SESIONES: dict[str, float] = {}
+# Sesiones de login: token de sesión -> {exp, rol}. En memoria, alcanza para
+# una app de taller (al reiniciar el servidor se vuelve a entrar).
+# rol: 'admin' (un negocio, standalone o tenant del SaaS) | 'superadmin' (SaaS).
+SESIONES: dict[str, dict] = {}
 _SESION_TTL = 30 * 24 * 3600  # 30 días
 
 
-def _crear_sesion() -> str:
+def _crear_sesion(rol: str = "admin", tenant: str = "standalone") -> str:
+    """Crea una sesión atada a su contexto: el slug del tenant, 'panel' para
+    el superadmin o 'standalone' para una instalación única. El contexto se
+    valida contra el Host en cada request — así una sesión no sirve en otro
+    negocio, ni entre panel y tenants."""
     t = secrets.token_urlsafe(32)
-    SESIONES[t] = time.time() + _SESION_TTL
+    ahora = time.time()
+    SESIONES[t] = {"creada": ahora, "exp": ahora + _SESION_TTL, "rol": rol, "tenant": tenant}
     return t
 
 
-def _sesion_valida(request: Request) -> bool:
+def _sesion_data(request: Request) -> dict | None:
     t = request.headers.get("x-itn-sesion") or request.query_params.get("sesion")
     if not t:
-        return False
-    exp = SESIONES.get(t)
-    if not exp:
-        return False
-    if exp < time.time():
+        return None
+    s = SESIONES.get(t)
+    if not s:
+        return None
+    if s["exp"] < time.time():
         SESIONES.pop(t, None)
-        return False
-    return True
+        return None
+    return s
+
+
+def _sesion_valida(request: Request) -> bool:
+    return _sesion_data(request) is not None
+
+
+def _contexto_esperado(request: Request) -> str:
+    """Contexto que debe tener la sesión para este Host: slug del tenant,
+    'panel' (dominio raíz del SaaS) o 'standalone'."""
+    import saas
+
+    host = request.headers.get("host", "")
+    if saas.modo_activo() and saas.es_panel(host):
+        return "panel"
+    if saas.modo_activo():
+        t = saas.resolver_tenant(host)
+        if t:
+            return t["slug"]
+    return "standalone"
+
+
+def _superadmin_ok(request: Request) -> bool:
+    """True solo con una sesión válida de superadmin en el panel (SaaS)."""
+    s = _sesion_data(request)
+    return bool(s and s.get("rol") == "superadmin" and _contexto_esperado(request) == "panel")
+
+
+def _ip(request: Request) -> str:
+    """IP del cliente, respetando proxies (X-Forwarded-For)."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return (request.client.host if request.client else "") or ""
+
+
+def _purgar_sesiones_tenant(slug: str) -> None:
+    """Invalida las sesiones abiertas de un negocio (se usa al resetear la
+    clave del admin: las sesiones viejas dejan de valer de inmediato)."""
+    for k, s in list(SESIONES.items()):
+        if s.get("tenant") == slug:
+            SESIONES.pop(k, None)
 
 
 # ------------------------------------------------------------- modelos -----
@@ -232,8 +282,11 @@ def _token_valido(request: Request) -> bool:
 
 
 def _acceso_ok(request: Request) -> bool:
-    """Entra si hay sesión de login válida, o el token de instalación (--token)."""
-    if _sesion_valida(request):
+    """Entra si hay sesión de login válida PARA ESTE HOST (rol admin y contexto
+    coincidente: el slug del tenant o 'standalone'; una sesión de superadmin o
+    de otro negocio no pasa), o el token maestro de instalación (--token)."""
+    s = _sesion_data(request)
+    if s and s.get("rol") == "admin" and s.get("tenant") == _contexto_esperado(request):
         return True
     if TOKEN and _token_valido(request):
         return True
@@ -268,6 +321,10 @@ async def _auth_http(request: Request, call_next):
         or p.startswith("/api/auth")
         or p.startswith("/api/login")
         or p.startswith("/api/logout")
+        # Superadmin (SaaS): los endpoints se protegen por rol de sesión, no
+        # por el token maestro (si el server tuviera ITN_TOKEN, el panel no
+        # podría operar). auth/login son públicos para poder entrar.
+        or p.startswith("/api/superadmin/")
         # De /api/config solo el GET es público (branding del login);
         # cualquier escritura (ej. el acento) exige sesión vía _acceso_ok.
         or (p.startswith("/api/config") and request.method == "GET")
@@ -284,9 +341,32 @@ async def _auth_http(request: Request, call_next):
     return await call_next(request)
 
 
-def get_db():
+def get_db(request: Request):
+    """Abre la base correcta según el host (SaaS): la del tenant o la local.
+
+    Un tenant desactivado queda bloqueado en TODA la app (login incluido), y
+    un subdominio no registrado responde 404 (no cae en la base del panel).
+    """
     global _hubo_cambios
-    db = DB()
+    import saas
+
+    host = request.headers.get("host", "")
+    t = saas.resolver_tenant(host) if saas.modo_activo() else None
+    if t and not t["activo"]:
+        raise HTTPException(403, "Este negocio está desactivado. Contactá al administrador.")
+    if t is None and saas.modo_activo():
+        # Subdominio del dominio SaaS sin negocio registrado → 404 (no cae en
+        # la base del panel). Hosts ajenos (IP directa, dominio que apunta al
+        # server) también 404, salvo loopback para testing/preview local.
+        if saas.es_subdominio(host) and not saas.es_panel(host):
+            raise HTTPException(404, "No existe un negocio con esa dirección.")
+        h = (host or "").strip().lower()
+        h = h.split("]")[0].lstrip("[") if h.startswith("[") else h.split(":")[0]
+        if not saas.es_panel(host) and h not in ("localhost", "127.0.0.1", "::1"):
+            raise HTTPException(404, "Host no reconocido.")
+    db = DB(saas.ruta_tenant(t["slug"])) if t else DB()
+    if t:
+        db.tenant_slug = t["slug"]  # para logos y carpeta de datos del tenant
     try:
         yield db
     finally:
@@ -336,18 +416,16 @@ class SetupIn(BaseModel):
 
 
 @app.get("/api/logo")
-def api_logo():
-    """Sirve el logo del negocio (PNG) si existe."""
-    from config import _logo_ruta
-
-    ruta = _logo_ruta()
+def api_logo(db: DB = D):
+    """Sirve el logo del negocio (PNG) si existe (el del tenant en el SaaS)."""
+    ruta = config_mod._logo_ruta(db)
     if ruta.is_file():
         return FileResponse(ruta, media_type="image/png", headers={"Cache-Control": "no-cache"})
     return JSONResponse({"detalle": "No hay logo"}, status_code=404)
 
 
 @app.post("/api/logo")
-def api_subir_logo(request: Request, archivo: UploadFile = File(...)):
+def api_subir_logo(request: Request, archivo: UploadFile = File(...), db: DB = D):
     """Sube el logo del negocio. Espera un PNG ya reescalado (256x256)."""
     if not _acceso_ok(request):
         raise HTTPException(401, "Ingresá primero.")
@@ -359,23 +437,47 @@ def api_subir_logo(request: Request, archivo: UploadFile = File(...)):
     # Validación liviana de PNG (firma 89 50 4E 47): el frontend ya reescaló.
     if datos[:8] != b"\x89PNG\r\n\x1a\n":
         raise HTTPException(400, "El logo debe ser un PNG (la app lo convierte al subirlo).")
-    config_mod.guardar_logo(datos)
+    config_mod.guardar_logo(datos, db)
     return {"ok": True, "logo": True}
 
 
 @app.delete("/api/logo")
-def api_borrar_logo(request: Request):
+def api_borrar_logo(request: Request, db: DB = D):
     if not _acceso_ok(request):
         raise HTTPException(401, "Ingresá primero.")
-    config_mod.borrar_logo()
+    config_mod.borrar_logo(db)
     return {"ok": True, "logo": False}
 
 
 @app.get("/api/auth")
 def api_auth(request: Request, db: DB = D):
-    """Estado de acceso: si hay sesión válida, y si falta el setup inicial."""
+    """Estado de acceso según el host (SaaS): superadmin, tenant o standalone."""
+    import saas
+
+    host = request.headers.get("host", "")
+    if saas.modo_activo() and saas.es_panel(host):
+        return {
+            "autenticado": _superadmin_ok(request),
+            "modo": "superadmin",
+            "requiere_token": False,
+            "setup_pendiente": False,
+            "config": config_mod.negocio(db),
+            "dominio": saas.DOMINIO,
+            "servicio": "Tecnicoapp SaaS",
+        }
+    if saas.modo_activo() and saas.resolver_tenant(host):
+        return {
+            "autenticado": _acceso_ok(request),
+            "modo": "tenant",
+            "requiere_token": bool(TOKEN),
+            "setup_pendiente": config_mod.setup_pendiente(db),
+            "config": config_mod.negocio(db),
+            "tenant": {"slug": getattr(db, "tenant_slug", "")},
+            "servicio": "Tecnicoapp",
+        }
     return {
         "autenticado": _acceso_ok(request),
+        "modo": "standalone",
         "requiere_token": bool(TOKEN),
         "setup_pendiente": config_mod.setup_pendiente(db),
         "config": config_mod.negocio(db),
@@ -422,12 +524,27 @@ def api_config_tema(entrada: TemaIn, request: Request, db: DB = D):
 
 
 @app.post("/api/login")
-def api_login(entrada: LoginIn, db: DB = D):
+def api_login(entrada: LoginIn, request: Request, db: DB = D):
+    import saas
+
+    t = saas.resolver_tenant(request.headers.get("host", "")) if saas.modo_activo() else None
     if not config_mod.verificar_login(db, entrada.usuario, entrada.clave):
+        saas.registrar_evento(
+            "login_fail",
+            f"Intento fallido con «{entrada.usuario}».",
+            tenant=t["nombre"] if t else "",
+            ip=_ip(request),
+        )
         raise HTTPException(401, "Usuario o clave incorrectos.")
+    saas.registrar_evento(
+        "login_ok",
+        f"Ingresó «{entrada.usuario}».",
+        tenant=t["nombre"] if t else "panel",
+        ip=_ip(request),
+    )
     return {
         "ok": True,
-        "sesion": _crear_sesion(),
+        "sesion": _crear_sesion(rol="admin", tenant=t["slug"] if t else "standalone"),
         "setup_pendiente": config_mod.setup_pendiente(db),
         "config": config_mod.negocio(db),
     }
@@ -439,6 +556,428 @@ def api_logout(request: Request):
     if t:
         SESIONES.pop(t, None)
     return {"ok": True}
+
+
+# ----------------------------------------------------------- superadmin ----
+class SuperadminLoginIn(BaseModel):
+    usuario: str
+    clave: str
+
+
+class TenantIn(BaseModel):
+    slug: str
+    nombre: str
+    email: str = ""
+    clave: str
+    precio: float = 0.0  # mensualidad en ARS que cobra el superadmin
+    telefono: str = ""  # WhatsApp del dueño (para recordatorios)
+
+
+class TenantEditarIn(BaseModel):
+    activo: bool | None = None
+    nombre: str | None = None
+    email: str | None = None
+    clave: str | None = None  # si viene, resetea la clave del admin del tenant
+    precio: float | None = None  # mensualidad en ARS
+    desde: str | None = None  # desde cuándo se cobra (AAAA-MM-DD)
+    telefono: str | None = None  # WhatsApp del dueño (para recordatorios)
+
+
+class CerrarSesionesIn(BaseModel):
+    todo: bool = False  # True = cerrar todas las sesiones de los negocios
+    slug: str | None = None  # si viene, cierra solo las de ese negocio
+
+
+class PagoIn(BaseModel):
+    monto: float
+    nota: str = ""
+
+
+class RecordatorioIn(BaseModel):
+    canal: str  # 'whatsapp' | 'email'
+    mensaje: str = ""
+
+
+@app.get("/api/superadmin/auth")
+def api_superadmin_auth(request: Request):
+    """Estado del panel: si hay sesión de superadmin y el dominio base."""
+    import saas
+
+    return {
+        "autenticado": _superadmin_ok(request),
+        "modo": "superadmin",
+        "dominio": saas.DOMINIO,
+        "tenant_count": len(saas.listar()) if saas.modo_activo() else 0,
+    }
+
+
+@app.post("/api/superadmin/login")
+def api_superadmin_login(entrada: SuperadminLoginIn, request: Request):
+    """Entra como superadmin (credenciales por env: ITN_SUPERADMIN*)."""
+    import saas
+
+    if not saas.verificar_superadmin(entrada.usuario, entrada.clave):
+        saas.registrar_evento(
+            "login_fail",
+            f"Intento fallido de superadmin con «{entrada.usuario}».",
+            tenant="panel",
+            ip=_ip(request),
+        )
+        raise HTTPException(401, "Usuario o clave incorrectos.")
+    saas.registrar_evento(
+        "login_ok",
+        f"Ingresó «{entrada.usuario}» al panel.",
+        tenant="panel",
+        ip=_ip(request),
+    )
+    return {"ok": True, "sesion": _crear_sesion(rol="superadmin", tenant="panel")}
+
+
+@app.post("/api/superadmin/logout")
+def api_superadmin_logout(request: Request):
+    t = request.headers.get("x-itn-sesion") or request.query_params.get("sesion")
+    if t:
+        SESIONES.pop(t, None)
+    return {"ok": True}
+
+
+@app.get("/api/superadmin/sesiones")
+def api_superadmin_sesiones(request: Request):
+    """Sesiones activas de los negocios: cuántas por negocio y desde cuándo."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    nombres = {t["slug"]: t["nombre"] for t in saas.listar()} if saas.modo_activo() else {}
+    ahora = time.time()
+    por_negocio: dict[str, dict] = {}
+    panel = 0
+    for s in SESIONES.values():
+        if s.get("rol") == "superadmin":
+            panel += 1
+            continue
+        slug = s.get("tenant") or "standalone"
+        d = por_negocio.setdefault(slug, {"n": 0, "creada_min": ahora})
+        d["n"] += 1
+        creada = s.get("creada") or s.get("exp", ahora) - _SESION_TTL
+        d["creada_min"] = min(d["creada_min"], creada)
+    negocios = [
+        {
+            "slug": slug,
+            "nombre": nombres.get(slug, slug),
+            "n": d["n"],
+            "mas_vieja": max(0, int(ahora - d["creada_min"])),  # segundos desde la sesión más vieja
+        }
+        for slug, d in por_negocio.items()
+    ]
+    negocios.sort(key=lambda x: -x["mas_vieja"])
+    return {"total": sum(d["n"] for d in por_negocio.values()), "negocios": negocios, "panel": panel}
+
+
+@app.post("/api/superadmin/sesiones/cerrar")
+def api_superadmin_cerrar_sesiones(entrada: CerrarSesionesIn, request: Request):
+    """Cierra las sesiones de un negocio, o todas (menos la tuya de superadmin)."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    actual = request.headers.get("x-itn-sesion") or request.query_params.get("sesion")
+    cerradas = 0
+    for k, s in list(SESIONES.items()):
+        if k == actual:
+            continue  # no te cerrás tu propia sesión del panel
+        if entrada.slug:
+            if s.get("tenant") == entrada.slug:
+                SESIONES.pop(k, None)
+                cerradas += 1
+        elif entrada.todo:
+            SESIONES.pop(k, None)
+            cerradas += 1
+    return {"ok": True, "cerradas": cerradas}
+
+
+@app.get("/api/superadmin/eventos")
+def api_superadmin_eventos(request: Request, n: int = 50):
+    """Últimas actividades registradas, con intentos fallidos agrupados por IP
+    (para marcar en el panel los reintentos desde una misma dirección)."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    return saas.eventos_con_fallidos(n)
+
+
+# Claves de ejemplo o triviales que el panel marca como riesgo si el
+# superadmin las dejó configuradas en ITN_SUPERADMIN_CLAVE.
+_CLAVES_SUPERADMIN_DEBILES = (
+    "admin", "1234", "123456", "clave", "superadmin", "password", "demo", "clave-preview-123",
+)
+
+
+@app.get("/api/superadmin/seguridad")
+def api_superadmin_seguridad(request: Request):
+    """Checklist de seguridad del SaaS: clave del superadmin, HTTPS, claves y
+    respaldos de cada negocio. El semáforo general es el peor estado."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    tenants = saas.seguridad_tenants()
+
+    clave = saas.SUPERADMIN_CLAVE
+    superadmin = {"color": "verde", "detalle": "Clave de entorno configurada."}
+    if len(clave) < 8 or clave in _CLAVES_SUPERADMIN_DEBILES:
+        superadmin = {
+            "color": "rojo",
+            "detalle": "Clave de ejemplo o muy corta: cambiá ITN_SUPERADMIN_CLAVE.",
+        }
+
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+    https = (
+        {"color": "verde", "detalle": "Tráfico cifrado (HTTPS)."}
+        if proto == "https"
+        else {"color": "ambar", "detalle": "No se detectó HTTPS en el tráfico entrante."}
+    )
+
+    # Semáforo general: el peor estado define el color.
+    colores = [superadmin["color"], https["color"]]
+    verdes = sum(1 for c in colores if c == "verde")
+    for t in tenants:
+        colores.append("rojo" if t["clave_defecto"] else "verde")
+        colores.append(t["clave_debil"] or "verde")
+        colores.append(t["respaldo_color"])
+    verdes += sum(1 for c in colores[2:] if c == "verde")
+    general = "rojo" if "rojo" in colores else ("ambar" if "ambar" in colores else "verde")
+
+    return {
+        "general": {"color": general, "verdes": verdes, "total": len(colores)},
+        "superadmin": superadmin,
+        "https": https,
+        "tenants": tenants,
+    }
+
+
+@app.get("/api/superadmin/tenants")
+def api_superadmin_tenants(request: Request):
+    """Lista los negocios (tenants) del SaaS, con métricas por negocio."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    tenants = saas.listar()
+    for t in tenants:
+        t["estadisticas"] = saas.estadisticas(t["slug"])
+    return {"tenants": tenants, "dominio": saas.DOMINIO}
+
+
+@app.post("/api/superadmin/tenants")
+def api_superadmin_crear_tenant(request: Request, entrada: TenantIn):
+    """Crea un negocio: base SQLite propia + URL única + clave admin."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    try:
+        t = saas.crear_tenant(
+            entrada.slug, entrada.nombre, entrada.email, entrada.clave, entrada.precio, entrada.telefono
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    saas.registrar_evento(
+        "alta_tenant",
+        f"Creó el negocio «{t['nombre']}» ({t['slug']}).",
+        tenant=t["nombre"],
+        ip=_ip(request),
+    )
+    return {"tenant": t, "url": f"https://{t['slug']}.{saas.DOMINIO}"}
+
+
+@app.put("/api/superadmin/tenants/{tid}")
+def api_superadmin_editar_tenant(tid: str, entrada: TenantEditarIn, request: Request):
+    """Actualiza nombre/email o activa/desactiva un negocio."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    try:
+        t = saas.actualizar_tenant(
+            tid,
+            activo=entrada.activo,
+            nombre=entrada.nombre,
+            email=entrada.email,
+            clave=entrada.clave,
+            telefono=entrada.telefono,
+        )
+        if entrada.precio is not None or entrada.desde is not None:
+            t = saas.guardar_precio(tid, precio=entrada.precio, desde=entrada.desde)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not t:
+        raise HTTPException(404, "Negocio no encontrado.")
+    # Al resetear la clave, las sesiones viejas del negocio dejan de valer.
+    if entrada.clave is not None:
+        _purgar_sesiones_tenant(t["slug"])
+        saas.registrar_evento(
+            "reset_clave",
+            "El superadmin reseteó la clave del admin.",
+            tenant=t["nombre"],
+            ip=_ip(request),
+        )
+    return {"tenant": t}
+
+
+@app.post("/api/superadmin/tenants/{tid}/pagos")
+def api_superadmin_registrar_pago(tid: str, entrada: PagoIn, request: Request):
+    """Registra un pago del negocio (baja la deuda calculada)."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    try:
+        pago = saas.registrar_pago(tid, entrada.monto, entrada.nota)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not pago:
+        raise HTTPException(404, "Negocio no encontrado.")
+    nombre = next((x["nombre"] for x in saas.listar() if x["id"] == tid), "")
+    saas.registrar_evento(
+        "pago",
+        f"Registró un cobro de ${pago['monto']:,.0f}".replace(",", "."),
+        tenant=nombre,
+        ip=_ip(request),
+    )
+    return {"pago": pago}
+
+
+@app.get("/api/superadmin/tenants/{tid}/pagos")
+def api_superadmin_pagos(tid: str, request: Request):
+    """Historial de pagos del negocio, del más reciente al más viejo."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    pagos = saas.pagos_de(tid)
+    if pagos is None:
+        raise HTTPException(404, "Negocio no encontrado.")
+    return {"pagos": pagos}
+
+
+@app.delete("/api/superadmin/tenants/{tid}/pagos/{pid}")
+def api_superadmin_anular_pago(tid: str, pid: str, request: Request):
+    """Anula un pago registrado por error: se borra y la deuda se recalcula."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    r = saas.anular_pago(tid, pid)
+    if not r:
+        raise HTTPException(404, "Pago no encontrado.")
+    nombre = next((x["nombre"] for x in saas.listar() if x["id"] == tid), "")
+    saas.registrar_evento(
+        "anular_pago",
+        f"Anuló el cobro {r['pago']['id']} de ${r['pago']['monto']:,.0f}".replace(",", "."),
+        tenant=nombre,
+        ip=_ip(request),
+    )
+    return {"ok": True, "pago": r["pago"], "recordatorio": r["recordatorio"]}
+
+
+@app.get("/api/superadmin/tenants/{tid}/recordatorios")
+def api_superadmin_recordatorios(tid: str, request: Request):
+    """Historial de avisos de deuda del negocio, del más reciente al más viejo."""
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    regs = saas.recordatorios_de(tid)
+    if regs is None:
+        raise HTTPException(404, "Negocio no encontrado.")
+    return {"recordatorios": regs}
+
+
+def _enviar_email(destino: str, asunto: str, cuerpo: str) -> bool:
+    """Envía por SMTP (configurado con ITN_SMTP_*). False si no hay SMTP."""
+    host = os.environ.get("ITN_SMTP_HOST", "").strip()
+    if not host:
+        return False
+    puerto = int(os.environ.get("ITN_SMTP_PUERTO", "587") or 587)
+    usuario = os.environ.get("ITN_SMTP_USUARIO", "").strip()
+    clave = os.environ.get("ITN_SMTP_CLAVE", "").strip()
+    desde = os.environ.get("ITN_SMTP_DESDE", usuario).strip() or usuario
+    msg = EmailMessage()
+    msg["Subject"] = asunto
+    msg["From"] = desde
+    msg["To"] = destino
+    msg.set_content(cuerpo)
+    if puerto == 465:
+        # TLS implícito (Gmail/Outlook con SSL): no hay STARTTLS.
+        with smtplib.SMTP_SSL(host, puerto, timeout=10) as s:
+            if usuario:
+                s.login(usuario, clave)
+            s.send_message(msg)
+    else:
+        with smtplib.SMTP(host, puerto, timeout=10) as s:
+            s.starttls()
+            if usuario:
+                s.login(usuario, clave)
+            s.send_message(msg)
+    return True
+
+
+@app.post("/api/superadmin/tenants/{tid}/recordatorio")
+def api_superadmin_recordatorio(tid: str, entrada: RecordatorioIn, request: Request):
+    """Genera un recordatorio de deuda al dueño del negocio.
+
+    whatsapp: devuelve el link wa.me con el mensaje ya escrito (lo abre el
+    superadmin en su WhatsApp). email: envía por SMTP si ITN_SMTP_HOST está
+    configurado; si no, devuelve un link mailto con asunto y cuerpo listos.
+    """
+    if not _superadmin_ok(request):
+        raise HTTPException(401, "Ingresá como superadmin.")
+    import saas
+
+    t = next((x for x in saas.listar() if x["id"] == tid), None)
+    if not t:
+        raise HTTPException(404, "Negocio no encontrado.")
+    canal = (entrada.canal or "").strip().lower()
+    if canal not in ("whatsapp", "email"):
+        raise HTTPException(400, "Canal inválido: usá 'whatsapp' o 'email'.")
+
+    mensaje = (entrada.mensaje or "").strip()
+    if not mensaje:
+        meses = round(t["meses_deuda"], 1)
+        mensaje = (
+            f"¡Hola! Te recordamos que {t['nombre']} tiene una deuda pendiente de "
+            f"${t['deuda']:,.0f}".replace(",", ".")
+            + f" ({meses} meses). Si ya la regularizaste, ignorá este mensaje. ¡Gracias!"
+        )
+
+    salida = {"canal": canal}
+    if canal == "whatsapp":
+        telefono = "".join(ch for ch in t["telefono"] if ch.isdigit())
+        if not telefono:
+            raise HTTPException(400, "Cargá el teléfono del negocio (con código de país) para enviar por WhatsApp.")
+        salida["url"] = f"https://wa.me/{telefono}?text={quote(mensaje)}"
+        salida["destino"] = t["telefono"]
+    else:
+        email = (t["email"] or "").strip()
+        if "@" not in email:
+            raise HTTPException(400, "Cargá el email del negocio para enviar el recordatorio.")
+        asunto = f"Recordatorio de deuda — {t['nombre']}"
+        try:
+            if _enviar_email(email, asunto, mensaje):
+                salida["enviado"] = True
+                salida["destino"] = email
+            else:
+                salida["mailto"] = f"mailto:{email}?subject={quote(asunto)}&body={quote(mensaje)}"
+                salida["destino"] = email
+        except Exception:
+            # Sin SMTP configurado o caído: que el superadmin lo mande por su cliente.
+            salida["mailto"] = f"mailto:{email}?subject={quote(asunto)}&body={quote(mensaje)}"
+            salida["destino"] = email
+
+    reg = saas.registrar_recordatorio(tid, canal, t["deuda"], mensaje)
+    salida["recordatorio"] = reg
+    salida["ok"] = True
+    return salida
 
 
 @app.post("/api/setup")
@@ -1346,35 +1885,47 @@ def api_porcentaje(body: dict, db: DB = D):
 
 # -------------------------------------------------------------- respaldos ----
 @app.get("/api/respaldos")
-def api_respaldos():
-    carpeta = CARPETA_DATOS / "backups"
+def api_respaldos(request: Request, db: DB = D):
+    """Lista los respaldos de la base actual (la del tenant en el SaaS)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
     lista = []
-    if carpeta.exists():
-        for p in sorted(carpeta.glob("*.zip"), reverse=True):
-            st = p.stat()
-            lista.append({"nombre": p.name, "fecha": st.st_mtime, "kb": st.st_size // 1024})
+    for p in db.listar_backups():
+        st = p.stat()
+        lista.append({"nombre": p.name, "fecha": st.st_mtime, "kb": st.st_size // 1024})
     return lista
 
 
 @app.post("/api/respaldos")
-def api_crear_respaldo():
-    db = DB()
+def api_crear_respaldo(request: Request, db: DB = D):
+    """Respalda la base actual (la del tenant en el SaaS)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
+    import saas
+
     destino = db.hacer_backup()
     db.limpiar_backups(10)
-    db.cerrar()
+    slug = getattr(db, "tenant_slug", "")
+    nombre = next((x["nombre"] for x in saas.listar() if x["slug"] == slug), slug) if saas.modo_activo() else ""
+    saas.registrar_evento(
+        "respaldo",
+        f"El negocio creó un respaldo de su base ({destino.name}).",
+        tenant=nombre,
+        ip=_ip(request),
+    )
     return {"ok": True, "nombre": destino.name}
 
 
 @app.post("/api/respaldos/restaurar")
-def api_restaurar(body: dict):
+def api_restaurar(request: Request, body: dict, db: DB = D):
+    """Restaura un respaldo de la base actual (solo los de su propia carpeta)."""
+    if not _acceso_ok(request):
+        raise HTTPException(401, "Ingresá primero.")
     nombre = Path((body or {}).get("archivo", "")).name
-    carpeta = CARPETA_DATOS / "backups"
-    archivo = carpeta / nombre
-    if not archivo.is_file():
+    archivo = next((p for p in db.listar_backups() if p.name == nombre), None)
+    if not archivo:
         raise HTTPException(404, "Respaldo no encontrado.")
-    db = DB()
     db.restaurar_backup(archivo)
-    db.cerrar()
     return {"ok": True}
 
 

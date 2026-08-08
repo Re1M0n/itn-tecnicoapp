@@ -41,7 +41,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Código de la app
 COPY main.py servidor.py database.py config.py kb.py model.py precios.py \
-     reportes.py servicios.py seed.py app.py ui.py LICENSE ./
+     reportes.py servicios.py seed.py app.py ui.py saas.py LICENSE ./
 
 # Frontend ya compilado (stage 1)
 COPY --from=build-web /build/dist ./web/dist

@@ -40,3 +40,4 @@ backups/
 .env
 .env.*
 !.env.example
+_server_preview.log

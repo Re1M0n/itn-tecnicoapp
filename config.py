@@ -75,26 +75,32 @@ def cambiar_clave(db, nueva: str) -> None:
     db.config_set("setup_completo", "1")
 
 
-def _logo_ruta():
+def _carpeta(db=None):
+    """Carpeta de datos de la instalación: la global o la del tenant (SaaS)."""
     from database import CARPETA_DATOS
 
-    return CARPETA_DATOS / LOGO_ARCHIVO
+    slug = getattr(db, "tenant_slug", None) if db is not None else None
+    return CARPETA_DATOS / "tenants" / slug if slug else CARPETA_DATOS
+
+
+def _logo_ruta(db=None):
+    return _carpeta(db) / LOGO_ARCHIVO
 
 
 def logo_existe(db) -> bool:
     """True si la instalación tiene un logo cargado."""
-    return _logo_ruta().is_file()
+    return _logo_ruta(db).is_file()
 
 
-def guardar_logo(datos: bytes) -> None:
+def guardar_logo(datos: bytes, db=None) -> None:
     """Guarda el logo (ya reescalado a 256x256 por el frontend)."""
-    ruta = _logo_ruta()
+    ruta = _logo_ruta(db)
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_bytes(datos)
 
 
-def borrar_logo() -> None:
-    _logo_ruta().unlink(missing_ok=True)
+def borrar_logo(db=None) -> None:
+    _logo_ruta(db).unlink(missing_ok=True)
 
 
 def guardar_acento(db, acento: str) -> None:
