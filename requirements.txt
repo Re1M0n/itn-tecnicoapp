@@ -12,6 +12,7 @@ python-multipart>=0.0.9
 openpyxl>=3.1
 psycopg[binary]>=3.2
 PyMySQL>=1.1
+reportlab>=4.0
 
 # Motores de base de datos: la app elige según ITN_DB / DATABASE_URL.
 #   · vacío o ruta de archivo  → SQLite (default, sin dependencias extra)

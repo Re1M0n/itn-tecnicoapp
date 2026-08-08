@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, setSesion, setToken, urlLogo, haySesion, redimensionarLogo } from "./api.js";
+import { api, setSesion, setToken, urlLogo, haySesion, redimensionarLogo, validarClave } from "./api.js";
 import {
   CLAVE_TEMA,
   CLAVE_ACENTO,
@@ -19,11 +19,15 @@ import { Tickets, Retiros, TicketEditar } from "./screens/soporte.jsx";
 import { Precios } from "./screens/precios.jsx";
 import { Datos } from "./screens/datos.jsx";
 import { Knowledge } from "./screens/knowledge.jsx";
+import { Cuenta } from "./screens/cuenta.jsx";
 import { SuperadminPanel } from "./screens/superadmin.jsx";
+import { Registro } from "./screens/registro.jsx";
+import { VerificarCuenta, VerificarEmail } from "./screens/verificar.jsx";
+import { CuentaBloqueada } from "./screens/bloqueada.jsx";
 import { NoEncontrado } from "./screens/noencontrado.jsx";
 import {
   SquaresFour, Wrench, Ticket, Truck, Users, Tag, Database, Lock, Receipt,
-  List, X, Storefront, SignOut, FolderSimple, Sun, Moon,
+  List, X, Storefront, SignOut, FolderSimple, Sun, Moon, CreditCard,
 } from "@phosphor-icons/react";
 
 // Selector de tema: sol en modo noche (cambia a día) y luna en modo día.
@@ -217,7 +221,8 @@ function Setup({ config, alCompletar, tema, cambiar }) {
   const guardar = async (e) => {
     e.preventDefault();
     if (!nombre.trim()) return setErr("El nombre del negocio es obligatorio.");
-    if (clave.length < 4) return setErr("Cambiá la clave por defecto por una propia (mínimo 4 caracteres).");
+    const errClave = validarClave(clave, nombre);
+    if (errClave) return setErr(errClave);
     if (clave !== clave2) return setErr("Las claves no coinciden.");
     setEnviando(true);
     setErr("");
@@ -327,7 +332,8 @@ function Setup({ config, alCompletar, tema, cambiar }) {
             </label>
             <div style={{ borderTop: "1px solid var(--borde)", marginTop: 4, paddingTop: 12 }}>
               <p className="dim" style={{ margin: 0, fontSize: 13, marginBottom: 12 }}>
-                Cambiá la clave por defecto <span className="mono">$1234$</span> por una propia.
+                Cambiá la clave por defecto <span className="mono">$1234$</span> por una propia y compleja:
+                mínimo 8 caracteres con mayúscula, minúscula, número y símbolo.
               </p>
               <div style={{ display: "grid", gap: 12 }}>
                 <label className="campo">
@@ -336,7 +342,7 @@ function Setup({ config, alCompletar, tema, cambiar }) {
                     type="password"
                     value={clave}
                     onChange={(e) => setClave(e.target.value)}
-                    placeholder="Mínimo 4 caracteres"
+                    placeholder="Mínimo 8 caracteres, mayúscula, número y símbolo"
                     autoComplete="new-password"
                   />
                 </label>
@@ -424,6 +430,7 @@ const SECCIONES = [
     items: [
       { r: "/knowledge", l: "Knowledge base", i: <FolderSimple size={18} /> },
       { r: "/datos", l: "Datos", i: <Database size={18} /> },
+      { r: "/cuenta", l: "Mi cuenta", i: <CreditCard size={18} /> },
     ],
   },
 ];
@@ -463,6 +470,9 @@ export default function App() {
   const [listo, setListo] = useState(false);
   const [modo, setModo] = useState("standalone");
   const [noEncontrado, setNoEncontrado] = useState(false);
+  const [verifPendiente, setVerifPendiente] = useState(false);
+  const [cuentaBloqueada, setCuentaBloqueada] = useState(false);
+  const [tenantSlug, setTenantSlug] = useState("");
   const [autenticado, setAutenticado] = useState(false);
   const [setupPendiente, setSetupPendiente] = useState(false);
   const [config, setConfig] = useState({ nombre: "Tecnicoapp", tagline: "" });
@@ -512,7 +522,14 @@ export default function App() {
       .auth()
       .then((r) => {
         setModo(r.modo || "standalone");
-        setConfig(r.config || config);
+        setTenantSlug(r.tenant?.slug || "");
+        // Un auto-registro sin confirmar no puede entrar: pantalla «verificá tu email».
+        setVerifPendiente(!!r.verif_pendiente);
+        // Prueba vencida sin pagar: pantalla de activación de suscripción.
+        setCuentaBloqueada(!!r.cuenta_bloqueada);
+        // El dominio raíz del SaaS viaja aparte del config: se guarda junto
+        // para que #/registro pueda mostrar el sufijo de la URL.
+        setConfig({ ...(r.config || config), dominio: r.dominio || "" });
         // El acento y el modo día/noche son preferencias de instalación:
         // si la base ya tiene valor, vale en todos los dispositivos (pisa
         // la preferencia local de este navegador).
@@ -551,8 +568,17 @@ export default function App() {
   if (!listo) return null;
   if (noEncontrado) return <NoEncontrado />;
   // En el dominio raíz del SaaS se muestra el panel del superadmin (con su
-  // propio login); el resto (tenant o instalación única) usa la app normal.
-  if (modo === "superadmin") return <SuperadminPanel />;
+  // propio login); #/registro es público y permite crear un negocio gratis.
+  if (modo === "superadmin") return ruta.startsWith("/registro") ? <Registro dominio={config.dominio || ""} /> : <SuperadminPanel />;
+  // Link del correo de confirmación: valida el token y activa el negocio.
+  if (modo === "tenant" && ruta.startsWith("/verificar")) {
+    const q = ruta.includes("?") ? new URLSearchParams(ruta.split("?")[1]) : null;
+    return <VerificarCuenta slug={tenantSlug || window.location.host.split(".")[0]} token={q?.get("token") || ""} />;
+  }
+  // Auto-registro sin confirmar: todavía no puede entrar.
+  if (verifPendiente) return <VerificarEmail slug={tenantSlug} />;
+  // Prueba vencida sin pagar: el negocio quedó cerrado, se ofrece el pago.
+  if (cuentaBloqueada) return <CuentaBloqueada slug={tenantSlug} />;
   if (!autenticado)
     return <Login config={config} tema={tema} cambiar={cambiarTema} alEntrar={(r) => {
       setConfig(r.config || config);
@@ -573,6 +599,11 @@ export default function App() {
     );
 
   const activa = (r) => (r === "/" ? ruta === "/" : ruta.startsWith(r));
+  // «Mi cuenta» es solo del SaaS: en una instalación única no hay suscripción.
+  const secciones = SECCIONES.map((s) => ({
+    ...s,
+    items: modo === "tenant" ? s.items : s.items.filter((it) => it.r !== "/cuenta"),
+  }));
 
   let pantalla;
   if (ruta.startsWith("/clientes/")) {
@@ -608,6 +639,8 @@ export default function App() {
     pantalla = <Knowledge />;
   } else if (ruta.startsWith("/datos")) {
     pantalla = <Datos />;
+  } else if (ruta.startsWith("/cuenta")) {
+    pantalla = <Cuenta />;
   } else {
     pantalla = <Dashboard />;
   }
@@ -621,7 +654,7 @@ export default function App() {
     <div className="cuerpo">
       <aside className="lateral">
         <Logo config={config} />
-        {SECCIONES.map((s) => (
+        {secciones.map((s) => (
           <div key={s.grupo}>
             <div className="nav-seccion">{s.grupo}</div>
             {s.items.map((it) => (
@@ -676,7 +709,7 @@ export default function App() {
         </div>
         {(() => {
           let i = 0;
-          return SECCIONES.map((s) => (
+          return secciones.map((s) => (
             <div key={s.grupo}>
               <div className="nav-seccion" style={{ "--i": i++ }}>
                 {s.grupo}

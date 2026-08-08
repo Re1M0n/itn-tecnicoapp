@@ -3,6 +3,22 @@
 // en el header X-ITN-Sesion (y como ?sesion= en enlaces directos a HTML).
 // El token de instalación (--token) sigue soportado como llave maestra.
 
+// Soporta ?sesion= en la URL: al registrarse desde el dominio raíz se salta
+// al subdominio del negocio recién creado con la sesión nueva en el query.
+// La guardamos en localStorage (mismo origen destino) y limpiamos la URL.
+try {
+  const _q = new URLSearchParams(location.search);
+  const _s = _q.get("sesion");
+  if (_s) {
+    localStorage.setItem("itn_sesion", _s);
+    _q.delete("sesion");
+    const _resto = _q.toString();
+    history.replaceState(null, "", location.pathname + (_resto ? "?" + _resto : "") + location.hash);
+  }
+} catch {
+  /* sin URL o sin localStorage */
+}
+
 let sesion = localStorage.getItem("itn_sesion") || "";
 let token = localStorage.getItem("itn_token") || "";
 
@@ -32,6 +48,49 @@ export class ApiError extends Error {
   }
 }
 
+// Regla de claves complejas (igual que saas.validar_clave_compleja): mínimo 8
+// caracteres, una mayúscula, una minúscula, un número y un símbolo; además no
+// puede contener el nombre del negocio ni la URL. Devuelve el error o "".
+export function validarClave(clave, contexto = "") {
+  if (!clave || clave.length < 8) return "La clave debe tener al menos 8 caracteres.";
+  if (!/[A-Z]/.test(clave)) return "La clave debe incluir una letra mayúscula.";
+  if (!/[a-z]/.test(clave)) return "La clave debe incluir una letra minúscula.";
+  if (!/[0-9]/.test(clave)) return "La clave debe incluir un número.";
+  if (!/[^A-Za-z0-9]/.test(clave)) return "La clave debe incluir un símbolo (ej. ! @ # $ %).";
+  const ctx = (contexto || "").toLowerCase().split(/\s+/).filter((x) => x.length >= 4);
+  const c = clave.toLowerCase();
+  if (ctx.some((x) => c.includes(x))) return "La clave no puede contener el nombre del negocio ni la URL.";
+  return "";
+}
+
+async function descargar(ruta, nombre) {
+  // Descarga un archivo (PDF) con la sesión actual: fetch -> blob -> link.
+  const headers = {};
+  if (sesion) headers["X-ITN-Sesion"] = sesion;
+  if (token) headers["X-ITN-Token"] = token;
+  const res = await fetch("/api" + ruta, { headers });
+  if (!res.ok) {
+    let detalle = res.statusText;
+    try {
+      const j = await res.json();
+      // Igual que req: cubre {"detail"}, {"detalle"} y {"error"}.
+      detalle = j.detail || j.detalle || j.error || detalle;
+    } catch {
+      /* cuerpo no JSON */
+    }
+    throw new ApiError(res.status, detalle);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
 async function req(method, ruta, cuerpo) {
   const headers = { Accept: "application/json" };
   let body;
@@ -51,7 +110,9 @@ async function req(method, ruta, cuerpo) {
     let detalle = res.statusText;
     try {
       const j = await res.json();
-      detalle = j.detalle || j.error || detalle;
+      // FastAPI responde {"detail"} (inglés); algunos endpoints usan
+      // {"detalle"} (español). Se cubren ambas variantes y {"error"}.
+      detalle = j.detail || j.detalle || j.error || detalle;
     } catch {
       /* cuerpo no JSON */
     }
@@ -66,6 +127,12 @@ export const api = {
   auth: () => req("GET", "/auth"),
   login: (usuario, clave) => req("POST", "/login", { usuario, clave }),
   logout: () => req("POST", "/logout"),
+  // Registro público del SaaS: crea el negocio pendiente de confirmar email
+  // (prueba de 14 días al verificar) y reenvío del link.
+  registro: (d) => req("POST", "/registro", d),
+  registroVerificar: (d) => req("POST", "/registro/verificar", d),
+  reenviarVerificacion: (d) => req("POST", "/registro/reenviar", d),
+  superadminVerificarTenant: (id) => req("POST", `/superadmin/tenants/${id}/verificar`),
   // Superadmin (SaaS): gestiona los negocios con base propia.
   superadminAuth: () => req("GET", "/superadmin/auth"),
   superadminLogin: (usuario, clave) => req("POST", "/superadmin/login", { usuario, clave }),
@@ -82,6 +149,20 @@ export const api = {
   superadminCerrarSesiones: (d) => req("POST", "/superadmin/sesiones/cerrar", d),
   superadminEventos: (n = 50) => req("GET", `/superadmin/eventos?n=${n}`),
   superadminSeguridad: () => req("GET", "/superadmin/seguridad"),
+  superadminTrial: (id, dias) => req("POST", `/superadmin/tenants/${id}/trial`, { dias }),
+  superadminReenviarSuspension: (id) => req("POST", `/superadmin/tenants/${id}/reenviar-suspension`),
+  superadminPagosConfig: () => req("GET", "/superadmin/pagos-config"),
+  superadminGuardarPagosConfig: (d) => req("PUT", "/superadmin/pagos-config", d),
+  superadminLinkPago: (id) => req("POST", `/superadmin/tenants/${id}/link-pago`),
+  superadminVerificarPago: (pid) => req("GET", `/superadmin/mercadopago/pagos/${pid}`),
+  // Mi cuenta (SaaS): el negocio ve su deuda y paga directo.
+  cuenta: () => req("GET", "/cuenta"),
+  cuentaLinkPago: () => req("POST", "/cuenta/link-pago"),
+  // Negocio cerrado por fin de prueba: pantalla pública de reactivación.
+  cuentaBloqueada: (d) => req("POST", "/cuenta/bloqueada", d),
+  cuentaBloqueadaLinkPago: (d) => req("POST", "/cuenta/bloqueada/link-pago", d),
+  cuentaComprobante: (pid) => descargar(`/cuenta/pagos/${pid}/comprobante`, `comprobante-${pid}.pdf`),
+  superadminComprobante: (tid, pid) => descargar(`/superadmin/tenants/${tid}/pagos/${pid}/comprobante`, `comprobante-${pid}.pdf`),
   setup: (d) => req("POST", "/setup", d),
   subirLogo: (fd) => req("POST", "/logo", fd),
   borrarLogo: () => req("DELETE", "/logo"),

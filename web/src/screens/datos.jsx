@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, redimensionarLogo, urlLogo } from "../api.js";
+import { api, redimensionarLogo, urlLogo, validarClave } from "../api.js";
 import { Badge, Campo, Cargando, Pagina, Panel, Vacio, toast } from "../components.jsx";
 import { Database, Plus, ArrowCounterClockwise, Info, Storefront } from "@phosphor-icons/react";
 
@@ -42,7 +42,10 @@ function NegocioForm({ config, alGuardar }) {
   const guardar = async (e) => {
     e.preventDefault();
     if (!nombre.trim()) return setErr("El nombre del negocio es obligatorio.");
-    if (clave && clave.length < 4) return setErr("La clave nueva debe tener al menos 4 caracteres.");
+    if (clave) {
+      const errClave = validarClave(clave, nombre);
+      if (errClave) return setErr(errClave);
+    }
     if (clave !== clave2) return setErr("Las claves no coinciden.");
     setEnviando(true);
     setErr("");
@@ -105,7 +108,7 @@ function NegocioForm({ config, alGuardar }) {
             </div>
           </div>
         </Campo>
-        <Campo etiqueta="Nueva clave (opcional)" ayuda="Dejá vacío si no querés cambiarla.">
+        <Campo etiqueta="Nueva clave (opcional)" ayuda="Dejá vacío si no querés cambiarla. Si la cambiás, debe ser compleja: mínimo 8 caracteres con mayúscula, minúscula, número y símbolo.">
           <input type="password" value={clave} onChange={(e) => setClave(e.target.value)} placeholder="••••••" autoComplete="new-password" />
         </Campo>
         <Campo etiqueta="Repetí la clave">

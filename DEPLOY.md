@@ -260,6 +260,190 @@ programá la copia con `cron` y mandala a otro disco o a la nube.
 
 ---
 
+## 11. Activar el modo SaaS (multi-tenant)
+
+El modo SaaS está **activo solo si definís la clave del superadmin**
+(`ITN_SUPERADMIN_CLAVE`). Sin ella la app sigue siendo una instalación
+única (standalone) — el código ya viaja en la imagen, así que activarlo es
+solo configuración + infraestructura. Al activarlo:
+
+- El **dominio raíz** pasa a ser el **panel del superadmin** (login propio).
+- Cada negocio entra por su URL propia: `https://<slug>.<dominio>`, con su
+  **base SQLite separada** (`/app/data/tenants/<slug>/itn.db`).
+- El superadmin crea/edita negocios, registra pagos, manda recordatorios y
+  ve métricas totales; los datos internos de cada negocio son privados.
+
+### Checklist de activación
+
+**1. Variables en el servidor.** Agregá al `.env` (junto a `ITN_TOKEN`):
+
+```bash
+ITN_SUPERADMIN=superadmin
+ITN_SUPERADMIN_CLAVE=<clave-fuerte-al-azar>   # openssl rand -hex 24
+ITN_DOMAIN=tec-app.itn.com.ar
+```
+
+Y pasalas al contenedor en `docker-compose.yml` (sección `environment:`):
+
+```yaml
+      # Modo SaaS (multi-tenant): activo si ITN_SUPERADMIN_CLAVE no está vacía.
+      - ITN_SUPERADMIN=${ITN_SUPERADMIN:-superadmin}
+      - ITN_SUPERADMIN_CLAVE=${ITN_SUPERADMIN_CLAVE:-}
+      - ITN_DOMAIN=${ITN_DOMAIN:-tec-app.itn.com.ar}
+```
+
+Recreá el contenedor: `docker compose up -d`.
+
+**2. DNS wildcard.** En tu registrador/DDNS, un registro **A wildcard** para
+que TODOS los subdominios apunten al servidor:
+
+| Tipo | Nombre | Valor |
+|---|---|---|
+| A | `*.tec-app` | la **IP pública** de tu servidor |
+
+> Sin wildcard podés probar con un solo subdominio (creá el registro A para
+> ese slug puntual, ej. `gremio.tec-app`).
+
+**3. nginx-proxy-manager.** Creá un proxy host para el wildcard:
+
+- **Domain Names:** `*.tec-app.itn.com.ar` (y `tec-app.itn.com.ar` para el panel)
+- **Forward Hostname / IP:** IP local del servidor · **Forward Port:** `8080`
+- **Block Common Exploits** ✅ · **WebSockets Support** ✅
+- **SSL:** certificado Let's Encrypt **wildcard** (DNS challenge) o por
+  subdominio · **Force SSL** ✅ · **HTTP/2** ✅
+
+**4. Migrar el negocio existente** (si ya hay una instalación standalone
+con datos, ej. `GREMIO DE CHANTAS`):
+
+1. Respaldá el volumen primero (paso 9).
+2. Con el SaaS activo, entrá al panel (`https://tec-app.itn.com.ar`) y creá
+   el negocio con el slug deseado — se crea `data/tenants/<slug>/itn.db` nueva.
+3. Detené el contenedor (`docker compose stop`) y **reemplazá la base nueva
+   por la existente**: `mv /app/data/itn.db /app/data/tenants/<slug>/itn.db`
+   (mové también `logo.png` y `backups/` si existen).
+4. Arrancá (`docker compose start`). El negocio conserva su clave, nombre,
+   clientes, órdenes y respaldos — entra por `https://<slug>.tec-app.itn.com.ar`.
+
+**5. Verificación post-activación:**
+
+- `https://tec-app.itn.com.ar` → login del **panel superadmin** (no el de la app).
+- Login de superadmin → crear un negocio de prueba → aparece con su URL.
+- Entrar por `https://<slug>.tec-app.itn.com.ar` con la clave del negocio →
+  la app normal de ese negocio, con SUS datos (0 clientes si es nuevo).
+- **Aislamiento:** un segundo negocio no ve los clientes del primero, y la
+  sesión de uno no funciona en el subdominio del otro (401).
+- En el panel: **Seguridad** muestra HTTPS en verde (detrás del proxy) y
+  cualquier negocio con clave por defecto/débil marcado en rojo/ámbar.
+
+> ⚠️ **Riesgo al activar:** sin los pasos 2-4, el dominio raíz pasa a ser el
+> panel y un negocio standalone existente quedaría sin URL de acceso. Hacé
+> primero la migración (paso 4) o probá en un contenedor aparte con la misma
+> imagen antes de tocar producción.
+
+---
+
+## 12. Cobrar las mensualidades con MercadoPago (modo SaaS)
+
+El cobro online es opcional y **se configura desde el panel** (botón
+**Cobranza**), no por variables de entorno: el panel guarda el **access token**
+en su propia base y **nunca lo expone** (solo muestra los últimos 4 caracteres).
+Con MercadoPago configurado, cada negocio puede pagar con su **link de pago**
+propio (desde la pantalla "Cuenta bloqueada" o "Mi cuenta") y el cobro se
+registra **solo**, sin intervención del superadmin:
+
+```
+negocio paga en MercadoPago
+        │  (link de pago por su deuda)
+        ▼
+MercadoPago avisa al webhook (POST) ──► app consulta el pago real
+        ▼                                      │
+app registra el cobro · reactiva el negocio · comprobante PDF por email
+        · recordatorio "Pago recibido por MercadoPago" en su historial
+```
+
+### 12.1 Requisito: URL pública
+
+El webhook necesita que la app sea **alcanzable desde internet** en la URL
+`https://<dominio>/api/pagos/mercadopago/notificacion`. Esto ya queda resuelto
+con los pasos 3 (DNS), 4 (router) y 6 (proxy) de esta guía: el tráfico entra por
+nginx-proxy-manager y llega al contenedor. **Sin URL pública MercadoPago no
+puede avisar los cobros** (el link de pago sí se genera, pero el cobro quedaría
+sin registrar).
+
+> La URL exacta del webhook se muestra con botón **Copiar** en el modal
+> **Cobranza** del panel, lista para pegar en MercadoPago.
+
+### 12.2 Conseguir las credenciales de prueba
+
+1. Entrá a <https://www.mercadopago.com.ar/developers> con tu cuenta.
+2. En **Credenciales de prueba** copiá el **access token** (`TEST-…`) y la
+   **public key** (`TEST-…`) de la cuenta de pruebas.
+3. En **Usuarios de prueba** creá (o usá) un **vendedor** y un **comprador** de
+   prueba.
+4. Tarjetas de prueba para Argentina (CVV `123`, vencimiento futuro):
+
+   | Marca | Número |
+   |---|---|
+   | Mastercard | `5031 7557 3453 0604` |
+   | Visa | `4509 9535 6623 3704` |
+   | American Express | `3711 8030 3257 5206` |
+
+### 12.3 Configurar el token y el webhook
+
+1. Entrá al panel (`https://<dominio>`) → **Cobranza** → **MercadoPago**.
+2. Pegá el **access token de prueba** → **Guardar**.
+3. En MercadoPago (**Developers → Webhooks**) pegá la **URL del webhook**
+   (botón Copiar del modal) y guardá.
+4. Verificá en el panel: **Seguridad** debe mostrar en verde **"MercadoPago:
+   Token configurado y webhook accesible."** (el panel autochequea que el
+   endpoint responda).
+
+### 12.4 Probar de punta a punta (sandbox)
+
+1. Creá un negocio de prueba con **precio mensual** (o usá uno existente).
+2. Botón **Cobrar** en su fila (o el link de pago del propio negocio) → abre el
+   **checkout de prueba** de MercadoPago por el monto de la deuda.
+3. Pagá con la **tarjeta de prueba** y los datos del **comprador de prueba**.
+4. Al confirmarse, el webhook registra el cobro **solo**. Verificás:
+   - El negocio queda **al día** (deuda baja / "Activo").
+   - Su historial: **1 pago** y **1 recordatorio** "Pago recibido por
+     MercadoPago" con el comprobante.
+   - En la **Auditoría** del panel, el evento de pago automático.
+   - El **comprobante PDF** llega por email si el negocio tiene email y hay
+     **SMTP** configurado (`ITN_SMTP_HOST`/`ITN_SMTP_PUERTO`/`ITN_SMTP_USUARIO`/
+     `ITN_SMTP_CLAVE` y `ITN_SMTP_DESDE`).
+
+> Reproducible con el script `_e2e_mp.sh` del repo (ver 12.5): genera el link
+> real, crea el pago con la tarjeta de prueba por API y verifica todo solo.
+
+### 12.5 Script de prueba automatizado
+
+```bash
+# con las credenciales de prueba de tu cuenta de desarrollador:
+ITN_MP_TEST_TOKEN=TEST-… ITN_MP_TEST_PUBLIC_KEY=TEST-… bash _e2e_mp.sh
+```
+
+El script levanta un servidor local, configura el token en Cobranza, crea un
+negocio de prueba con deuda, genera el **link de pago real** contra el sandbox
+de MercadoPago y crea el **pago con la tarjeta de prueba por API**; entrega la
+notificación al webhook local y verifica que el cobro se registre solo (pago +
+reactivación + recordatorio). Si preferís pagar a mano, usá `--manual`: imprime
+el link y espera a que pagues en el checkout de prueba.
+
+### 12.6 Pasar a cobrar de verdad (producción)
+
+1. En MercadoPago cambiá la cuenta a **producción** y copiá el **access token
+   productivo** (`APP_USR-…`) y la public key productiva.
+2. Pegá el token productivo en **Cobranza** (reemplaza al de prueba).
+3. En **Webhooks** de MercadoPago verificá que la URL siga siendo la pública.
+4. Probá con una tarjeta real por un monto chico antes de avisar a los clientes.
+
+> ⚠️ El token de prueba y el productivo conviven en el mismo panel de
+> MercadoPago; **no mezcles cuentas**: los cobros de prueba quedan en el
+> historial del negocio igual que los reales.
+
+---
+
 ## Referencia: despliegue real
 
 El primer despliegue en producción de esta guía:
