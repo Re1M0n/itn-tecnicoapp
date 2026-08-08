@@ -345,6 +345,21 @@ export function SuperadminPanel() {
   const activos = (tenants || []).filter((t) => t.activo).length;
   const morosos = (tenants || []).filter((t) => t.moroso).length;
   const porCobrar = (tenants || []).reduce((s, t) => s + (t.deuda || 0), 0);
+  // Cobranza configurada = token de MercadoPago, o algún dato de transferencia.
+  // Hasta que no lo esté, no se pueden crear negocios (primer arranque).
+  const cobranzaOk = !!(
+    pagosCfg &&
+    (pagosCfg.mercadopago?.configurado ||
+      (pagosCfg.transferencia && Object.values(pagosCfg.transferencia).some((v) => v)))
+  );
+  const abrirNuevo = () => {
+    if (!cobranzaOk) {
+      toast("Configurá la cobranza primero (MercadoPago o transferencia).", "error");
+      setCfgAbierto(true);
+      return;
+    }
+    setModalNuevo(true);
+  };
 
   return (
     <>
@@ -354,10 +369,18 @@ export function SuperadminPanel() {
         sub={`${tenants ? tenants.length : "…"} negocios · ${activos} activos · ${tenants ? `${morosos} moroso${morosos === 1 ? "" : "s"}` : "…"} · ${tenants ? dinero(porCobrar) : "…"} por cobrar · dominio ${dominio || ""}`}
         acciones={
           <>
-            <button className="btn" onClick={() => setCfgAbierto(true)} title="Configurá cómo cobrás: MercadoPago o transferencia bancaria">
+            <button
+              className={cobranzaOk ? "btn" : "btn btn-primario"}
+              onClick={() => setCfgAbierto(true)}
+              title="Configurá cómo cobrás: MercadoPago o transferencia bancaria"
+            >
               <Bank size={15} /> Cobranza
             </button>
-            <button className="btn btn-primario" onClick={() => setModalNuevo(true)}>
+            <button
+              className={cobranzaOk ? "btn btn-primario" : "btn"}
+              onClick={abrirNuevo}
+              title={cobranzaOk ? undefined : "Primero configurá la cobranza"}
+            >
               <Plus size={16} weight="bold" /> Nuevo negocio
             </button>
             <button className="btn" onClick={salir} title="Salir del panel">
@@ -384,9 +407,10 @@ export function SuperadminPanel() {
           >
             <span style={{ fontSize: 13.5 }}>
               <strong>Primer paso:</strong> configurá cómo cobrás las mensualidades — MercadoPago (link de pago con
-              registro automático) o transferencia bancaria (los datos para compartir).
+              registro automático) o transferencia bancaria (los datos para compartir). No podés crear negocios
+              hasta configurarla.
             </span>
-            <button className="btn btn-mini" onClick={() => setCfgAbierto(true)}>
+            <button className="btn btn-primario btn-mini" onClick={() => setCfgAbierto(true)}>
               <Bank size={13} /> Configurar cobranza
             </button>
           </section>
@@ -399,7 +423,7 @@ export function SuperadminPanel() {
           titulo="Todavía no hay negocios"
           detalle="Creá el primero: cada negocio recibe su propia URL y su base de datos separada."
           accion={
-            <button className="btn btn-primario" onClick={() => setModalNuevo(true)}>
+            <button className={cobranzaOk ? "btn btn-primario" : "btn"} onClick={abrirNuevo}>
               <Plus size={16} /> Nuevo negocio
             </button>
           }

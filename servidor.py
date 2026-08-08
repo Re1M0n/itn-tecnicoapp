@@ -1546,6 +1546,18 @@ def api_superadmin_crear_tenant(request: Request, entrada: TenantIn):
         raise HTTPException(401, "Ingresá como superadmin.")
     import saas
 
+    # Primer arranque: no se pueden crear negocios hasta configurar la
+    # cobranza (MercadoPago con token, o transferencia con algún dato).
+    cfg = saas.pagos_config()
+    mp_ok = bool((cfg.get("mercadopago") or {}).get("configurado"))
+    tr = cfg.get("transferencia") or {}
+    tr_ok = any(bool(v) for v in (tr.get("banco"), tr.get("cbu"), tr.get("alias"), tr.get("titular")))
+    if not mp_ok and not tr_ok:
+        raise HTTPException(
+            400,
+            "Configurá la cobranza primero (MercadoPago o transferencia) para poder crear negocios.",
+        )
+
     try:
         t = saas.crear_tenant(
             entrada.slug, entrada.nombre, entrada.email, entrada.clave, entrada.precio, entrada.telefono

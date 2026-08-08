@@ -398,6 +398,15 @@ sin registrar).
    Token configurado y webhook accesible."** (el panel autochequea que el
    endpoint responda).
 
+> ⚙️ **Cada instalación configura sus propias credenciales.** El access token
+> (y la public key) se guardan en la base del panel de esa instalación y
+> **no viajan en el código ni en el repositorio** — el código solo sabe leer
+> el token configurado. Por eso es el **primer arranque** de cada instalación
+> el momento de pegarlo: hasta que no se configura la cobranza (MercadoPago
+> **o** transferencia), el panel no deja crear negocios (ver 12.1 y el banner
+> "Primer paso" del panel). Si vendés la app, cada cliente hace este paso con
+> **su** cuenta de MercadoPago.
+
 ### 12.4 Probar de punta a punta (sandbox)
 
 1. Creá un negocio de prueba con **precio mensual** (o usá uno existente).
